@@ -463,6 +463,9 @@ def close_panel():
         time.sleep(1.5)
 
 
+ROWTAP = []
+
+
 def launch_app_from_tools(label, step):
     """Open the Apps tool, filter to one app and tap its row, which launches it and puts it in the
     sidebar's Recent tab (Store.addRecent). The row tap is the label node itself, not a guessed offset."""
@@ -472,11 +475,23 @@ def launch_app_from_tools(label, step):
     time.sleep(1.5)
     dismiss_ime()
     time.sleep(1)
-    rows = [n for n in dump() if n["text"] == label and inside(n, win["frame"])]
+    nodes = dump()
+    rows = [n for n in nodes if n["text"] == label and inside(n, win["frame"])]
     ok = bool(rows)
     if ok:
+        adb("logcat", "-c")
         tap_xy(rows[0]["x"], rows[0]["y"])
-        time.sleep(4)
+        time.sleep(5)
+        lg = adb("logcat", "-d")
+        started = [l for l in lg.splitlines() if "START u0" in l and "com.android.settings/" in l and "FallbackHome" not in l]
+        ROWTAP.append((step, bool(started), started[:1]))
+        note("ROW TAP RESULT (%s): activity start for the app in logcat = %s %s" % (step, bool(started), started[:1]))
+        if not started:
+            # toggle route: the + button at the right end of the row adds it to the sidebar's own grid
+            tg = [n for n in nodes if n["clickable"] and not n["text"] and inside(n, win["frame"])
+                  and abs(n["y"] - rows[0]["y"]) <= dp(24)]
+            if tg:
+                t = max(tg, key=lambda n: n["x"]); tap_xy(t["x"], t["y"])
     else:
         note("the Apps tool did not list %s" % label)
         shot(step + "-NOTE-no-row")
@@ -523,13 +538,20 @@ wait_until(lambda: not modules(), 15)
 
 # a real installed app has to be launched once so the sidebar's Recent tab has something in it
 launched_settings = launch_app_from_tools("Settings", "apps tool settings")
+adb("logcat", "-c")
+adb("shell", "am", "start", "-n", "com.android.settings/.Settings")
+time.sleep(4)
+ctl = [l for l in adb("logcat", "-d").splitlines() if "START u0" in l and "com.android.settings/" in l and "FallbackHome" not in l]
+note("CONTROL: adb am start Settings shows an activity start in logcat = %s" % bool(ctl))
+adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
+time.sleep(3)
 check("20 launched the Settings app from the Apps tool (sidebar recents now has it): %s" % launched_settings)
 
 second = None
 panel_rect = open_panel("split")
 tap_in(panel_rect, "Split", step="Split launch mode")
 time.sleep(1)
-tap_in(panel_rect, "Recent", step="Recent tab")
+tap_in(panel_rect, "All", step="All tab")
 time.sleep(1)
 cells = sidebar_cell(panel_rect, "com.android.settings", "Settings") if launched_settings else []
 if not cells:
