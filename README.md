@@ -5,12 +5,12 @@ mini windows, popup tools, app groups, workspace profiles, universal search, a d
 compatibility checker and Android split-screen / Picture-in-Picture integration.
 
 Package: `com.youssef.floatingworkspace`
-Version: 1.0.1 (versionCode 2)
+Version: 1.0.2 (versionCode 2)
 Built against: Android 14 (API 34), minimum Android 8.0 (API 26)
 
 ## Install
 
-1. Copy `FloatingWorkspace-1.0.1.apk` to the phone and open it.
+1. Copy `FloatingWorkspace-1.0.2.apk` to the phone and open it.
 2. Allow "install unknown apps" for the file manager or Chrome if the phone asks.
 3. Install and open **Floating Workspace**.
 

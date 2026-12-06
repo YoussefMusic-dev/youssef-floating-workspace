@@ -495,22 +495,26 @@ class WindowEngine(val svc: WorkspaceService) {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = ev.rawX; downY = ev.rawY; x0 = win.lp.x; y0 = win.lp.y; dragged = false
-                    false
+                    // must claim the gesture, otherwise no MOVE or UP is ever delivered here
+                    true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = ev.rawX - downX
                     val dy = ev.rawY - downY
                     if (Math.abs(dx) > dp(4f) || Math.abs(dy) > dp(4f)) dragged = true
-                    win.lp.x = x0 + dx.toInt()
-                    win.lp.y = y0 + dy.toInt()
-                    clamp(win)
-                    try { wm.updateViewLayout(win.view, win.lp) } catch (e: Exception) {}
+                    if (dragged) {
+                        win.lp.x = x0 + dx.toInt()
+                        win.lp.y = y0 + dy.toInt()
+                        clamp(win)
+                        try { wm.updateViewLayout(win.view, win.lp) } catch (e: Exception) {}
+                    }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
                     if (!dragged) restoreFromMini(win) else persistMini(win)
                     true
                 }
+                MotionEvent.ACTION_CANCEL -> true
                 else -> false
             }
         }
