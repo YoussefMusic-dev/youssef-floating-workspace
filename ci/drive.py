@@ -93,6 +93,15 @@ def handles():
     return [w for w in windows() if not fullscreen(w) and wof(w) <= dp(80)]
 
 
+def pills():
+    return [w for w in windows() if wof(w) >= dp(80) and hof(w) <= dp(60)]
+
+
+def long_press(x, y, ms=900):
+    adb("shell", "input", "swipe", str(int(x)), str(int(y)), str(int(x)), str(int(y)), str(ms))
+    time.sleep(1.5)
+
+
 def wait_until(fn, timeout=20):
     end = time.time() + timeout
     while time.time() < end:
@@ -200,9 +209,9 @@ def check(step, text=None, exact=False):
 
 
 def close_window(w):
-    # close button sits in the title bar, 30dp wide with 6dp bar padding; the 26dp corner
-    # resize handle covers the outer 26dp, so tap the part of the button it does not cover
-    tap_xy(w["frame"][2] - dp(31), w["frame"][1] + dp(21))
+    # the X sits in the title bar just inside the bar padding; tap its outer edge, the spot the
+    # corner resize handle used to cover
+    tap_xy(w["frame"][2] - dp(29), w["frame"][1] + dp(21))
     time.sleep(2)
 
 
@@ -224,8 +233,7 @@ if hof(h) < dp(80):
     fail("[handle] sidebar handle window is %dx%d, expected a vertical handle" % (wof(h), hof(h)))
 check("1 workspace service started, sidebar handle overlay window present (%dx%d at %d,%d)"
       % (wof(h), hof(h), h["frame"][0], h["frame"][1]))
-tap("Home", which="last", step="re-render dashboard")
-check("2 dashboard reports the workspace running", "Workspace is running")
+check("2 dashboard shows the running state without navigating away", "Workspace is running")
 
 # ---------------------------------------------------------------- open the panel by tapping the handle
 tap_xy(SW - dp(8), SH // 2)
@@ -280,23 +288,47 @@ if wof(grown) < (bx2 - bx1) + dp(20) and hof(grown) < (by2 - by1) + dp(20):
     fail("[resize window] the window did not resize: before %dx%d after %dx%d"
          % (bx2 - bx1, by2 - by1, wof(grown), hof(grown)))
 check("7 window resized (%dx%d -> %dx%d)" % (bx2 - bx1, by2 - by1, wof(grown), hof(grown)))
-close_window(grown)
+gx1, gy1, gx2, gy2 = grown["frame"]
+long_press(gx1 + dp(70), gy1 + dp(21))
+nodes, hits = wait_for("Minimise to mini window", True, 15)
+if not hits:
+    fail("[window menu] long-pressing the title bar did not open the window menu. Screen had: %s"
+         % texts(nodes)[:30])
+if not any(n["text"] == "Close window" for n in nodes):
+    fail("[window menu] the window menu has no Close window item. Screen had: %s" % texts(nodes)[:30])
+check("8 window menu opened by long-pressing the title bar")
+
+tap("Minimise to mini window", step="minimise to mini window")
+pill = wait_until(pills, 15)
+if not pill:
+    fail("[minimise] no minimised pill window appeared. Overlay windows: %s" % shape())
+pill = pill[0]
+check("9 window minimised to a pill (%dx%d at %d,%d)" % (wof(pill), hof(pill), pill["frame"][0], pill["frame"][1]))
+
+tap_xy(pill["frame"][0] + wof(pill) // 2, pill["frame"][1] + hof(pill) // 2)
+restored = wait_until(lambda: [w for w in modules() if hof(w) >= dp(200)], 15)
+if not restored:
+    fail("[restore] tapping the pill did not restore the window. Overlay windows: %s" % shape())
+rest = max(restored, key=lambda w: wof(w) * hof(w))
+check("10 pill tapped, window restored (%dx%d)" % (wof(rest), hof(rest)))
+
+close_window(rest)
 if not wait_until(lambda: not modules(), 15):
-    fail("[close window] the calculator window did not close. Overlay windows: %s" % shape())
-check("8 calculator window closed")
+    fail("[close window] tapping the outer edge of the X did not close the window. Overlay windows: %s" % shape())
+check("11 window closed by tapping the outer edge of the title-bar X")
 
 notes = open_tool("Notes", "notes")
-check("9 notes floating window opened (%dx%d at %d,%d)" % (wof(notes), hof(notes), notes["frame"][0], notes["frame"][1]))
+check("12 notes floating window opened (%dx%d at %d,%d)" % (wof(notes), hof(notes), notes["frame"][0], notes["frame"][1]))
 close_window(notes)
 wait_until(lambda: not modules(), 15)
 
 compat = open_tool("Compatibility", "compatibility")
-check("10 compatibility checker window opened (%dx%d)" % (wof(compat), hof(compat)))
+check("13 compatibility checker window opened (%dx%d)" % (wof(compat), hof(compat)))
 close_window(compat)
 wait_until(lambda: not modules(), 15)
 
 sett = open_tool("Settings", "settings")
-check("11 settings window opened (%dx%d)" % (wof(sett), hof(sett)))
+check("14 settings window opened (%dx%d)" % (wof(sett), hof(sett)))
 
 # ---------------------------------------------------------------- report
 crash_check("final")
