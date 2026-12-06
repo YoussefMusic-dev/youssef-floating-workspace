@@ -394,7 +394,7 @@ def all_windows():
             continue
         if cur is None or cur["frame"] is not None:
             continue
-        fm = re.search(r"\bframe=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", line)
+        fm = re.search(r"(?:Frames:|mFrame=|frame=)\s*\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", line)
         if fm:
             cur["frame"] = tuple(int(g) for g in fm.groups())
     return [w for w in res if w["frame"]]
