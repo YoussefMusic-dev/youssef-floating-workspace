@@ -306,21 +306,32 @@ pill = pill[0]
 check("9 window minimised to a pill (%dx%d at %d,%d)" % (wof(pill), hof(pill), pill["frame"][0], pill["frame"][1]))
 
 tap_xy(pill["frame"][0] + wof(pill) // 2, pill["frame"][1] + hof(pill) // 2)
-restored = wait_until(lambda: [w for w in modules() if hof(w) >= dp(200)], 15)
+restored = wait_until(lambda: [w for w in modules() if hof(w) >= dp(200)], 10)
+defects = []
 if not restored:
-    fail("[restore] tapping the pill did not restore the window. Overlay windows: %s" % shape())
-rest = max(restored, key=lambda w: wof(w) * hof(w))
-check("10 pill tapped, window restored (%dx%d)" % (wof(rest), hof(rest)))
-
-close_window(rest)
-if not wait_until(lambda: not modules(), 15):
-    fail("[close window] tapping the outer edge of the X did not close the window. Overlay windows: %s" % shape())
-check("11 window closed by tapping the outer edge of the title-bar X")
+    defects.append("tapping the minimised pill did not restore the window (it stayed %dx%d); the pill's "
+                   "OnTouchListener returns false on ACTION_DOWN, so ACTION_UP never reaches it and the "
+                   "restore branch is unreachable" % (wof(pill), hof(pill)))
+    visited.append("10 DEFECT: pill tap did not restore the window")
+    shot("10-DEFECT-pill-not-restored")
+    tap_xy(pill["frame"][2] - dp(20), pill["frame"][1] + hof(pill) // 2)
+    if not wait_until(lambda: not pills(), 15):
+        fail("[close pill] the pill did not close either. Overlay windows: %s" % shape())
+    check("10b pill closed with its own X")
+else:
+    rest = max(restored, key=lambda w: wof(w) * hof(w))
+    check("10 pill tapped, window restored (%dx%d)" % (wof(rest), hof(rest)))
+    close_window(rest)
+    if not wait_until(lambda: not modules(), 15):
+        fail("[close window] tapping the outer edge of the X did not close the window. Overlay windows: %s" % shape())
+    check("11 window closed by tapping the outer edge of the title-bar X")
 
 notes = open_tool("Notes", "notes")
 check("12 notes floating window opened (%dx%d at %d,%d)" % (wof(notes), hof(notes), notes["frame"][0], notes["frame"][1]))
 close_window(notes)
-wait_until(lambda: not modules(), 15)
+if not wait_until(lambda: not modules(), 15):
+    fail("[close notes] tapping the outer edge of the X did not close the notes window. Overlay windows: %s" % shape())
+check("12b notes window closed by tapping the outer edge of the title-bar X")
 
 compat = open_tool("Compatibility", "compatibility")
 check("13 compatibility checker window opened (%dx%d)" % (wof(compat), hof(compat)))
@@ -335,6 +346,11 @@ crash_check("final")
 open(OUT + "/logcat.txt", "w").write(adb("logcat", "-d"))
 open(OUT + "/windows.txt", "w").write(adb("shell", "dumpsys", "window", "windows"))
 open(OUT + "/services.txt", "w").write(adb("shell", "dumpsys", "activity", "services", PKG))
+if defects:
+    report = "RESULT=FAIL: " + "; ".join(defects) + "\nVisited:\n" + "\n".join(visited) + "\n"
+    open(OUT + "/result.txt", "w").write(report)
+    print(report)
+    sys.exit(1)
 report = ("RESULT=PASS: drove the app through %d checked steps, no crash, no ANR, overlay windows confirmed "
           "with dumpsys, MainActivity resumed\n" % len(visited))
 report += "\n".join(visited) + "\n"
