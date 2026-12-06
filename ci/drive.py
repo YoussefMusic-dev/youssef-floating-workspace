@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Drive Floating Workspace on an emulator: sidebar handle, panel, floating windows
-(calculator, notes), drag, resize, compatibility checker and settings.
-Any crash, ANR, lost process, missing overlay window or missing screen fails the run."""
+"""Drive Floating Workspace on an emulator.
+
+Walks the in-app dashboard, starts the workspace service from the app, confirms the sidebar
+handle overlay window with dumpsys, opens the sidebar panel, opens floating module windows
+(calculator, notes, compatibility checker, settings), drags and resizes a window, and checks
+after every step that the process is alive with no FATAL EXCEPTION, AndroidRuntime crash or ANR.
+"""
 import os, re, subprocess, sys, time
 import xml.etree.ElementTree as ET
 
 PKG = "com.youssef.floatingworkspace"
-ACT = PKG + "/.MainActivity"
-SVC = PKG + "/.WorkspaceService"
 OUT = "smoke-out"
 os.makedirs(OUT, exist_ok=True)
 visited = []
@@ -34,6 +36,7 @@ def shot(tag):
 def fail(msg):
     print("DRIVE FAIL:", msg)
     open(OUT + "/logcat.txt", "w").write(adb("logcat", "-d"))
+    open(OUT + "/windows.txt", "w").write(adb("shell", "dumpsys", "window", "windows"))
     shot("FAIL")
     open(OUT + "/result.txt", "w").write("RESULT=FAIL: " + msg + "\nVisited so far:\n" + "\n".join(visited) + "\n")
     sys.exit(1)
@@ -50,7 +53,6 @@ def dp(v):
 
 
 def windows():
-    """Overlay windows of this package with their frames, from dumpsys window."""
     out = adb("shell", "dumpsys", "window", "windows")
     res, cur = [], None
     for line in out.splitlines():
@@ -77,12 +79,31 @@ def fullscreen(w):
     return wof(w) > SW * 0.9 and hof(w) > SH * 0.9
 
 
-def module_windows():
+def panels():
+    return [w for w in windows() if fullscreen(w)]
+
+
+def modules():
     return [w for w in windows() if not fullscreen(w) and wof(w) >= dp(150) and hof(w) >= dp(200)]
 
 
-def handle_windows():
+def handles():
     return [w for w in windows() if not fullscreen(w) and wof(w) <= dp(80)]
+
+
+def wait_until(fn, timeout=20):
+    end = time.time() + timeout
+    while time.time() < end:
+        v = fn()
+        if v:
+            return v
+        time.sleep(1)
+    return fn()
+
+
+def shape(ws=None):
+    ws = windows() if ws is None else ws
+    return ", ".join("%dx%d@%d,%d" % (wof(w), hof(w), w["frame"][0], w["frame"][1]) for w in ws) or "no overlay window"
 
 
 def dump():
@@ -132,9 +153,20 @@ def tap_xy(x, y):
 def tap(text, exact=True, which="first", step=None, timeout=15):
     nodes, hits = wait_for(text, exact, timeout)
     if not hits:
-        fail("[%s] could not find '%s' on screen. Screen had: %s" % (step or text, text, texts(nodes)[:25]))
+        fail("[%s] could not find '%s' on screen. Screen had: %s" % (step or text, text, texts(nodes)[:30]))
     hits.sort(key=lambda n: n["y"])
-    tap_xy(hits[-1]["x"], hits[-1]["y"] if which == "last" else hits[0]["y"])
+    hit = hits[-1] if which == "last" else hits[0]
+    tap_xy(hit["x"], hit["y"])
+
+
+def scroll_to(text, tries=6):
+    for _ in range(tries):
+        nodes = dump()
+        if any(n["text"] == text for n in nodes):
+            return True
+        adb("shell", "input", "swipe", str(SW // 2), str(int(SH * 0.72)), str(SW // 2), str(int(SH * 0.32)), "400")
+        time.sleep(1.2)
+    return any(n["text"] == text for n in dump())
 
 
 def crash_check(step):
@@ -154,124 +186,113 @@ def crash_check(step):
     return pid
 
 
-def check(step, text=None, exact=False, pkg=None):
+def check(step, text=None, exact=False):
     if text is not None:
-        nodes, hits = wait_for(text, exact, 15, pkg)
+        nodes, hits = wait_for(text, exact, 20)
         if not hits:
-            fail("[%s] expected '%s' on screen. Screen had: %s" % (step, text, texts(nodes)[:25]))
+            fail("[%s] expected '%s' on screen. Screen had: %s" % (step, text, texts(nodes)[:30]))
     pid = crash_check(step)
-    ws = windows()
-    shape = ", ".join("%dx%d@%d,%d" % (wof(w), hof(w), w["frame"][0], w["frame"][1]) for w in ws) or "no overlay window"
-    visited.append("%s  | overlay windows: %s | pid %s" % (step, shape, pid))
+    visited.append("%s  | overlay windows: %s | pid %s" % (step, shape(), pid))
     print("OK ", visited[-1])
     shot(step)
 
 
-def svc(action, module=None):
-    cmd = ["shell", "am", "start-foreground-service", "-n", SVC, "-a", PKG + ".action." + action]
-    if module:
-        cmd += ["-e", "module", module]
-    return adb(*cmd)
-
-
-def open_module(mid, label):
-    svc("MODULE", mid)
-    end = time.time() + 15
-    while time.time() < end:
-        mods = module_windows()
-        if mods:
-            return max(mods, key=lambda w: wof(w) * hof(w))
-        time.sleep(1)
-    fail("[open %s] no floating window appeared. Overlay windows: %s" % (label, windows()))
+def close_window(w):
+    tap_xy(w["frame"][2] - dp(25), w["frame"][1] + dp(21))
+    time.sleep(2)
 
 
 adb("logcat", "-c")
 
-# ---------------------------------------------------------------- in-app dashboard
+# ---------------------------------------------------------------- dashboard
 check("launch main activity", "Floating Workspace")
 for label in ["Apps", "Spaces", "Settings", "Device", "Home"]:
     tap(label, which="last", step="nav " + label)
     check("dashboard: " + label)
 
-# ---------------------------------------------------------------- sidebar service
-svc("START")
-time.sleep(5)
-hs = handle_windows()
-if not hs:
-    fail("[start service] no sidebar handle overlay window. Overlay windows: %s" % windows())
-h = hs[0]
+# ---------------------------------------------------------------- start the service from the app
+tap("Start", step="start workspace service")
+check("1 workspace service started (dashboard reports running)", "Workspace is running")
+h = wait_until(handles, 25)
+if not h:
+    fail("[handle] no sidebar handle overlay window after Start. Overlay windows: %s" % shape())
+h = h[0]
 if hof(h) < dp(80):
-    fail("[start service] sidebar handle window is %dx%d, expected a vertical handle" % (wof(h), hof(h)))
-check("1 service started, sidebar handle window present (%dx%d at %d,%d)" % (wof(h), hof(h), h["frame"][0], h["frame"][1]))
+    fail("[handle] sidebar handle window is %dx%d, expected a vertical handle" % (wof(h), hof(h)))
+check("2 sidebar handle overlay window present (%dx%d at %d,%d)" % (wof(h), hof(h), h["frame"][0], h["frame"][1]))
 
-# ---------------------------------------------------------------- panel
-svc("TOGGLE")
-time.sleep(3)
-fs = [w for w in windows() if fullscreen(w)]
-if not fs:
-    fail("[open panel] no full-screen sidebar panel window. Overlay windows: %s" % windows())
+# ---------------------------------------------------------------- open the panel by tapping the handle
+tap_xy(SW - dp(8), SH // 2)
+p = wait_until(panels, 20)
+if not p:
+    fail("[open panel] tapping the handle did not open the sidebar panel. Overlay windows: %s" % shape())
+check("3 sidebar panel opened by tapping the handle (%dx%d)" % (wof(p[0]), hof(p[0])))
 panel_texts = texts()
-check("2 sidebar panel opened (overlay window %dx%d)" % (wof(fs[0]), hof(fs[0])))
 open(OUT + "/panel-texts.txt", "w").write("\n".join(panel_texts))
+visited.append("3b panel contents readable by uiautomator: %s" % any(t in panel_texts for t in ["Calculator", "Notes", "Search"]))
 
-# try the real path first: tap a tool in the panel grid
-tapped = False
-for label in ["Calculator", "Notes"]:
-    nodes = dump()
-    hits = [n for n in nodes if n["text"] == label and n["pkg"] == PKG]
-    if hits:
-        tap_xy(hits[0]["x"], hits[0]["y"])
-        tapped = True
-        break
-if tapped:
-    end = time.time() + 12
-    while time.time() < end and not module_windows():
-        time.sleep(1)
-    if module_windows():
-        check("2b tool opened by tapping the sidebar panel")
+tap_xy(dp(8), SH // 2)
+if not wait_until(lambda: not panels(), 15):
+    fail("[close panel] the sidebar panel did not close. Overlay windows: %s" % shape())
+check("4 sidebar panel closed")
 
-# make sure the panel is closed again so window frames are unambiguous
-if [w for w in windows() if fullscreen(w)]:
-    svc("TOGGLE")
-    time.sleep(3)
-if [w for w in windows() if fullscreen(w)]:
-    fail("[close panel] the sidebar panel did not close")
+# ---------------------------------------------------------------- floating windows from the dashboard tools grid
+def open_tool(label, step):
+    if not scroll_to(label):
+        fail("[%s] could not find the '%s' tool on the dashboard" % (step, label))
+    before = len(modules())
+    tap(label, step="open " + label)
+    mods = wait_until(lambda: modules() if len(modules()) > before else None, 20)
+    if not mods:
+        fail("[%s] no floating window appeared. Overlay windows: %s" % (step, shape()))
+    return max(mods, key=lambda w: wof(w) * hof(w))
 
-# ---------------------------------------------------------------- calculator: open, drag, resize
-calc = open_module("calculator", "Calculator")
-check("3 calculator floating window opened (%dx%d at %d,%d)" % (wof(calc), hof(calc), calc["frame"][0], calc["frame"][1]))
+
+calc = open_tool("Calculator", "calculator")
+check("5 calculator floating window opened (%dx%d at %d,%d)" % (wof(calc), hof(calc), calc["frame"][0], calc["frame"][1]))
+
 x1, y1, x2, y2 = calc["frame"]
-adb("shell", "input", "swipe", str(x1 + dp(70)), str(y1 + dp(18)), str(x1 + dp(70) + dp(70)), str(y1 + dp(18) + dp(110)), "600")
+adb("shell", "input", "swipe", str(x1 + dp(70)), str(y1 + dp(18)),
+    str(x1 + dp(70) + dp(70)), str(y1 + dp(18) + dp(110)), "600")
 time.sleep(2)
-after = max(module_windows(), key=lambda w: wof(w) * hof(w))
-moved = abs(after["frame"][0] - x1) + abs(after["frame"][1] - y1)
-if moved < dp(30):
-    fail("[drag window] window did not move: before %s after %s" % (calc["frame"], after["frame"]))
-check("4 window dragged (%d,%d -> %d,%d)" % (x1, y1, after["frame"][0], after["frame"][1]))
+moved = max(modules(), key=lambda w: wof(w) * hof(w))
+if abs(moved["frame"][0] - x1) + abs(moved["frame"][1] - y1) < dp(30):
+    fail("[drag window] the window did not move: before %s after %s" % (calc["frame"], moved["frame"]))
+check("6 window dragged (%d,%d -> %d,%d)" % (x1, y1, moved["frame"][0], moved["frame"][1]))
 
-bx1, by1, bx2, by2 = after["frame"]
+bx1, by1, bx2, by2 = moved["frame"]
 adb("shell", "input", "swipe", str(bx2 - dp(6)), str(by2 - dp(6)), str(bx2 + dp(80)), str(by2 + dp(80)), "600")
 time.sleep(2)
-grown = max(module_windows(), key=lambda w: wof(w) * hof(w))
+grown = max(modules(), key=lambda w: wof(w) * hof(w))
 if wof(grown) < (bx2 - bx1) + dp(30) or hof(grown) < (by2 - by1) + dp(30):
-    fail("[resize window] window did not resize: before %dx%d after %dx%d" % (bx2 - bx1, by2 - by1, wof(grown), hof(grown)))
-check("5 window resized (%dx%d -> %dx%d)" % (bx2 - bx1, by2 - by1, wof(grown), hof(grown)))
+    fail("[resize window] the window did not resize: before %dx%d after %dx%d"
+         % (bx2 - bx1, by2 - by1, wof(grown), hof(grown)))
+check("7 window resized (%dx%d -> %dx%d)" % (bx2 - bx1, by2 - by1, wof(grown), hof(grown)))
+close_window(grown)
+if not wait_until(lambda: not modules(), 15):
+    fail("[close window] the calculator window did not close. Overlay windows: %s" % shape())
+check("8 calculator window closed")
 
-# ---------------------------------------------------------------- notes
-open_module("notes", "Notes")
-check("6 notes floating window opened")
+notes = open_tool("Notes", "notes")
+check("9 notes floating window opened (%dx%d at %d,%d)" % (wof(notes), hof(notes), notes["frame"][0], notes["frame"][1]))
+close_window(notes)
+wait_until(lambda: not modules(), 15)
 
-# ---------------------------------------------------------------- compatibility checker and settings
-open_module("compat", "Compatibility")
-check("7 compatibility checker window opened")
-open_module("settings", "Settings")
-check("8 settings window opened")
+compat = open_tool("Compatibility", "compatibility")
+check("10 compatibility checker window opened (%dx%d)" % (wof(compat), hof(compat)))
+close_window(compat)
+wait_until(lambda: not modules(), 15)
 
-# ---------------------------------------------------------------- still alive, then report
+sett = open_tool("Settings", "settings")
+check("11 settings window opened (%dx%d)" % (wof(sett), hof(sett)))
+
+# ---------------------------------------------------------------- report
 crash_check("final")
 open(OUT + "/logcat.txt", "w").write(adb("logcat", "-d"))
 open(OUT + "/windows.txt", "w").write(adb("shell", "dumpsys", "window", "windows"))
-report = "RESULT=PASS: drove the app through %d checked steps, no crash, no ANR, overlay windows confirmed by dumpsys, MainActivity resumed\n" % len(visited)
+open(OUT + "/services.txt", "w").write(adb("shell", "dumpsys", "activity", "services", PKG))
+report = ("RESULT=PASS: drove the app through %d checked steps, no crash, no ANR, overlay windows confirmed "
+          "with dumpsys, MainActivity resumed\n" % len(visited))
 report += "\n".join(visited) + "\n"
 open(OUT + "/result.txt", "w").write(report)
 print(report)
