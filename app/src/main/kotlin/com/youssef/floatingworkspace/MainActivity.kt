@@ -19,6 +19,14 @@ class MainActivity : Activity() {
     private lateinit var content: FrameLayout
     private lateinit var nav: LinearLayout
     private var screen = "home"
+    private var starting = false
+
+    private val stateListener: () -> Unit = {
+        runOnUiThread {
+            starting = false
+            if (screen == "home") show("home")
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,7 +58,13 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        WorkspaceService.addListener(stateListener)
         show(screen)
+    }
+
+    override fun onPause() {
+        WorkspaceService.removeListener(stateListener)
+        super.onPause()
     }
 
     private fun buildNav() {
@@ -130,23 +144,35 @@ class MainActivity : Activity() {
         )
         card.setPadding(Ui.dp(this, 16f), Ui.dp(this, 16f), Ui.dp(this, 16f), Ui.dp(this, 16f))
         val running = WorkspaceService.running
-        val status = Ui.tv(this, if (running) "Workspace is running" else "Workspace is stopped", 16f, Color.WHITE, true)
+        val status = Ui.tv(this,
+            if (running) "Workspace is running" else if (starting) "Starting..." else "Workspace is stopped",
+            16f, Color.WHITE, true)
         card.addView(status)
         card.addView(Ui.tv(this,
             if (running) "The sidebar handle sits on the ${Store.settings.side} edge. Drag it inward or tap it."
+            else if (starting) "Waiting for the foreground service to come up."
             else "Start it to get the floating sidebar and windows over other apps.",
             11.5f, Color.argb(220, 255, 255, 255)))
         card.addView(Ui.space(this, 12))
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.addView(Ui.btn(this, if (running) "Stop" else "Start", Color.WHITE, 0xFF16203A.toInt(), p) {
-            if (WorkspaceService.running) WorkspaceService.stop(this) else {
-                if (!Compat.hasOverlay(this)) {
-                    Compat.openOverlaySettings(this)
-                    Ui.toastShort(this, "Grant display over other apps first")
-                } else WorkspaceService.start(this)
+            if (WorkspaceService.running) {
+                starting = false
+                WorkspaceService.stop(this)
+                show("home")
+            } else if (!Compat.hasOverlay(this)) {
+                Compat.openOverlaySettings(this)
+                Ui.toastShort(this, "Grant display over other apps first")
+            } else {
+                starting = true
+                WorkspaceService.start(this)
+                show("home")
+                content.postDelayed({
+                    starting = false
+                    if (screen == "home") show("home")
+                }, 1500)
             }
-            show("home")
         })
         row.addView(Ui.wspace(this, 8))
         row.addView(Ui.btn(this, "Open sidebar", Color.TRANSPARENT, Color.WHITE, p) {

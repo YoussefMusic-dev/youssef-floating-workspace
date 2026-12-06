@@ -28,6 +28,28 @@ class WorkspaceService : Service() {
         var running = false
             private set
 
+        private val listeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+        fun addListener(l: () -> Unit) {
+            if (!listeners.contains(l)) listeners.add(l)
+        }
+
+        fun removeListener(l: () -> Unit) {
+            listeners.remove(l)
+        }
+
+        private fun publish() {
+            val main = android.os.Handler(android.os.Looper.getMainLooper())
+            for (l in listeners) {
+                main.post {
+                    try {
+                        l()
+                    } catch (e: Exception) {
+                    }
+                }
+            }
+        }
+
         fun start(ctx: Context) {
             val i = Intent(ctx, WorkspaceService::class.java).setAction(ACTION_START)
             try {
@@ -89,6 +111,7 @@ class WorkspaceService : Service() {
         engine = WindowEngine(this)
         sidebar = Sidebar(this)
         running = true
+        publish()
         if (Compat.hasOverlay(this)) sidebar.attach()
     }
 
@@ -139,6 +162,7 @@ class WorkspaceService : Service() {
 
     override fun onDestroy() {
         running = false
+        publish()
         Store.lastStop = System.currentTimeMillis()
         Store.save()
         try {

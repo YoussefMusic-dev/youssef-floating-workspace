@@ -52,6 +52,7 @@ class WindowEngine(val svc: WorkspaceService) {
         var minimized = false
         var alphaV = 1f
         var savedRect: Rect? = null
+        var z: Int = 0
 
         override fun closeWindow() { close(this) }
 
@@ -112,7 +113,7 @@ class WindowEngine(val svc: WorkspaceService) {
         val bar = LinearLayout(svc)
         bar.orientation = LinearLayout.HORIZONTAL
         bar.gravity = Gravity.CENTER_VERTICAL
-        bar.setPadding(dp(10f), dp(6f), dp(6f), dp(6f))
+        bar.setPadding(dp(26f), dp(8f), dp(26f), dp(8f))
         bar.background = Ui.round(p.surface2, dp(Store.settings.radiusDp.toFloat() - 4f))
 
         val glyphView = FrameLayout(svc)
@@ -193,8 +194,7 @@ class WindowEngine(val svc: WorkspaceService) {
             return null
         }
         wins.add(win)
-        zTop++
-        lp.flags = lp.flags
+        win.z = ++zTop
         renderModule(win)
 
         if (Store.settings.animations && Store.settings.perf != "battery") {
@@ -206,7 +206,7 @@ class WindowEngine(val svc: WorkspaceService) {
         if (maxed) maximize(win)
         bringToFront(win)
         raisePinned(win)
-        root.setOnClickListener { bringToFront(win) }
+        root.setOnClickListener { if (win.z < zTop) bringToFront(win) }
         return win
     }
 
@@ -302,6 +302,7 @@ class WindowEngine(val svc: WorkspaceService) {
                 try {
                     wm.removeView(w.view)
                     wm.addView(w.view, w.lp)
+                    w.z = ++zTop
                 } catch (e: Exception) {
                 }
             }
@@ -312,7 +313,7 @@ class WindowEngine(val svc: WorkspaceService) {
     private fun attachResize(root: FrameLayout, win: Win, hx: Int, vy: Int) {
         val h = View(svc)
         h.setBackgroundColor(Color.TRANSPARENT)
-        val size = if (hx != 0 && vy != 0) dp(26f) else dp(14f)
+        val size = if (hx != 0 && vy != 0) dp(20f) else dp(8f)
         val fp = FrameLayout.LayoutParams(if (hx == 0) ViewGroup.LayoutParams.MATCH_PARENT else size,
             if (vy == 0) ViewGroup.LayoutParams.MATCH_PARENT else size)
         fp.gravity = (if (vy < 0) Gravity.TOP else if (vy > 0) Gravity.BOTTOM else Gravity.TOP) or
@@ -432,9 +433,11 @@ class WindowEngine(val svc: WorkspaceService) {
     }
 
     fun bringToFront(win: Win) {
+        if (win.z == zTop && wins.isNotEmpty() && wins[wins.size - 1] === win) return
         try {
             wm.removeView(win.view)
             wm.addView(win.view, win.lp)
+            win.z = ++zTop
         } catch (e: Exception) {
         }
     }
@@ -563,7 +566,7 @@ class WindowEngine(val svc: WorkspaceService) {
         val bar = LinearLayout(svc)
         bar.orientation = LinearLayout.HORIZONTAL
         bar.gravity = Gravity.CENTER_VERTICAL
-        bar.setPadding(dp(10f), dp(6f), dp(6f), dp(6f))
+        bar.setPadding(dp(26f), dp(8f), dp(26f), dp(8f))
         bar.background = Ui.round(p.surface2, dp(Store.settings.radiusDp.toFloat() - 4f))
         val glyphView = FrameLayout(svc)
         val iv = android.widget.ImageView(svc)
