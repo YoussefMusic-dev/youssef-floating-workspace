@@ -5,7 +5,7 @@ mini windows, popup tools, app groups, workspace profiles, universal search, a d
 compatibility checker and Android split-screen / Picture-in-Picture integration.
 
 Package: `com.youssef.floatingworkspace`
-Version: 1.1.0 (versionCode 2)
+Version: 1.1.0 (versionCode 4)
 Built against: Android 14 (API 34), minimum Android 8.0 (API 26)
 
 ## Install

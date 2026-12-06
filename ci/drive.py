@@ -429,6 +429,13 @@ def tap_edittext(rect, step=None):
     tap_xy(hits[0]["x"], hits[0]["y"])
 
 
+# the settings window from the previous step still covers the dashboard; close it so the tool
+# grid can be reached again
+if modules():
+    close_window(max(modules(), key=lambda w: wof(w) * hof(w)))
+if not wait_until(lambda: not modules(), 15):
+    fail("[cleanup] a floating window could not be closed before the helper checks. Overlay windows: %s" % shape())
+
 # the split helper is enabled exactly the way the user does it: through the system setting
 A11Y = PKG + "/" + PKG + ".A11ySplitService"
 adb("shell", "settings", "put", "secure", "enabled_accessibility_services", A11Y)
@@ -459,6 +466,9 @@ adb("shell", "input", "text", "Settings")
 time.sleep(2)
 tap_in(apps_win["frame"], "Settings", step="Settings row in the Apps tool")
 time.sleep(5)
+close_window(apps_win)
+if not wait_until(lambda: not modules(), 15):
+    fail("[apps tool] the Apps window could not be closed. Overlay windows: %s" % shape())
 if "com.android.settings" not in adb("shell", "dumpsys", "activity", "activities"):
     note("tapping the Settings row did not open Settings, so the sidebar recents may stay empty")
 check("20 Settings opened from the Apps tool, so the sidebar has a real app to launch")
@@ -479,10 +489,15 @@ nodes, hits = wait_for("Split with", True, 12)
 second = None
 if hits:
     labels = [n["text"] for n in nodes]
-    for cand in ["Contacts", "Chrome", "Files", "Calendar", "Camera", "Clock", "Gallery", "Maps", "Messages"]:
+    for cand in ["Contacts", "Chrome", "Files", "Calendar", "Camera", "Clock", "Gallery",
+                 "Maps", "Messages", "Phone", "Photos", "Browser", "Recorder"]:
         if cand in labels:
             second = cand
             break
+    if second is None:
+        rest = [t for t in labels if t not in ("Split with", "Cancel", "Settings")]
+        if rest:
+            second = rest[0]
 if second is None:
     note("the Split with dialog did not offer a second app; screen text was %s"
          % (texts(nodes)[:20] if hits else texts()[:20]))
@@ -507,11 +522,14 @@ else:
              % (len(halves), ", ".join("%dx%d@%d,%d" % (r - l, b - t, l, t) for l, t, r, b in sorted(halves)) or "none"))
         shot("21-NOTE-split-not-confirmed")
         check("21 split route ran without a crash (split itself not confirmed)")
-    for _ in range(3):
-        adb("shell", "input", "keyevent", "4")
-        time.sleep(1)
-    adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
-    time.sleep(3)
+if panels():
+    tap_xy(dp(8), SH // 2)
+    time.sleep(1.5)
+for _ in range(3):
+    adb("shell", "input", "keyevent", "4")
+    time.sleep(1)
+adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
+time.sleep(3)
 
 # freeform: switch it on over adb and reboot, which is the route the app itself documents
 adb("shell", "settings", "put", "global", "enable_freeform_support", "1")
