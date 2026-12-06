@@ -463,39 +463,30 @@ def close_panel():
         time.sleep(1.5)
 
 
-def add_app_to_sidebar(label, step):
-    """Put a real installed app into the sidebar through the Apps tool's + toggle."""
+def launch_app_from_tools(label, step):
+    """Open the Apps tool, filter to one app and tap its row, which launches it and puts it in the
+    sidebar's Recent tab (Store.addRecent). The row tap is the label node itself, not a guessed offset."""
     win = open_tool("Apps", step)
     tap_edittext(win["frame"], step=step + " filter")
     adb("shell", "input", "text", label)
     time.sleep(1.5)
     dismiss_ime()
-    rect = win["frame"]
-    nodes = dump()
-    rows = [n for n in nodes if n["text"] == label and inside(n, rect)]
-    found = bool(rows)
-    if not found:
-        note("the Apps tool did not list %s, so it could not be added to the sidebar" % label)
-        shot(step + "-NOTE-no-row")
+    time.sleep(1)
+    rows = [n for n in dump() if n["text"] == label and inside(n, win["frame"])]
+    ok = bool(rows)
+    if ok:
+        tap_xy(rows[0]["x"], rows[0]["y"])
+        time.sleep(4)
     else:
-        row = rows[0]
-        # the + toggle is the rightmost clickable view on the row that carries no text
-        toggles = [n for n in nodes if n["clickable"] and not n["text"] and inside(n, rect)
-                   and abs(n["y"] - row["y"]) <= dp(24)]
-        if toggles:
-            t = max(toggles, key=lambda n: n["x"])
-            tap_xy(t["x"], t["y"])
-        else:
-            tap_xy(rect[2] - dp(32), row["y"])
-        time.sleep(2)
+        note("the Apps tool did not list %s" % label)
+        shot(step + "-NOTE-no-row")
     close_window(win)
     wait_until(lambda: not modules(), 15)
-    return found
+    return ok
 
 
-def sidebar_cells(rect, query, label=None):
-    """Filter the sidebar grid and return the cells whose label matches."""
-    label = label or query
+def sidebar_cell(rect, query, label):
+    """Filter the sidebar grid by text (package name works) and return the matching cell."""
     tap_edittext(rect, step="sidebar search")
     adb("shell", "input", "text", query)
     time.sleep(1.5)
@@ -530,22 +521,19 @@ else:
 close_window(compat)
 wait_until(lambda: not modules(), 15)
 
-# a real installed app has to be in the sidebar before the split and floating routes can be driven
-add_app_to_sidebar("Settings", "apps tool settings")
-first_app = None
-for cand in ["Contacts", "Files", "Chrome", "Calendar"]:
-    if add_app_to_sidebar(cand, "apps tool " + cand.lower()):
-        first_app = cand
-        break
-check("20 added %s and Settings to the sidebar from the Apps tool" % (first_app or "no external app"))
+# a real installed app has to be launched once so the sidebar's Recent tab has something in it
+launched_settings = launch_app_from_tools("Settings", "apps tool settings")
+check("20 launched the Settings app from the Apps tool (sidebar recents now has it): %s" % launched_settings)
 
+second = None
 panel_rect = open_panel("split")
 tap_in(panel_rect, "Split", step="Split launch mode")
 time.sleep(1)
-cells = sidebar_cells(panel_rect, first_app) if first_app else []
-second = None
+tap_in(panel_rect, "Recent", step="Recent tab")
+time.sleep(1)
+cells = sidebar_cell(panel_rect, "com.android.settings", "Settings") if launched_settings else []
 if not cells:
-    note("no %s cell appeared in the sidebar, so the split route was not driven" % (first_app or "external app"))
+    note("no Settings app cell appeared in the sidebar Recent tab, so the split route was not driven")
     shot("21-NOTE-no-sidebar-app")
     check("21 split route could not be driven (no app cell in the sidebar)")
 else:
@@ -553,12 +541,12 @@ else:
     nodes, hits = wait_for("Split with", True, 12)
     if hits:
         labels = [n["text"] for n in nodes]
-        for cand in ["Settings", "Files", "Chrome", "Calendar", "Camera", "Clock", "Phone", "Photos"]:
+        for cand in ["Contacts", "Files", "Chrome", "Calendar", "Camera", "Clock", "Phone", "Photos"]:
             if cand in labels:
                 second = cand
                 break
         if second is None:
-            rest = [t for t in labels if t not in ("Split with", "Cancel", first_app)]
+            rest = [t for t in labels if t not in ("Split with", "Cancel", "Settings")]
             if rest:
                 second = rest[0]
     if second is None:
@@ -631,11 +619,14 @@ else:
 close_window(compat)
 wait_until(lambda: not modules(), 15)
 
+launched_again = launch_app_from_tools("Settings", "apps tool settings for floating")
 panel_rect = open_panel("floating")
 tap_in(panel_rect, "Floating", step="Floating launch mode")
 time.sleep(1)
+tap_in(panel_rect, "Recent", step="Recent tab for the floating test")
+time.sleep(1)
 # the built-in Settings module shares the label, so filter by package name to get the real app
-cells = sidebar_cells(panel_rect, "com.android.settings", "Settings")
+cells = sidebar_cell(panel_rect, "com.android.settings", "Settings") if launched_again else []
 if not cells:
     note("no Settings app cell appeared in the sidebar for the floating test")
     shot("25-NOTE-no-settings-cell")
