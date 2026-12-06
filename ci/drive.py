@@ -133,7 +133,7 @@ def dump():
                     l, t, r, b = map(int, mm.groups())
                     nodes.append({"text": n.get("text", ""), "pkg": n.get("package", ""),
                                   "cls": n.get("class", ""), "x": (l + r) // 2, "y": (t + b) // 2,
-                                  "b": (l, t, r, b)})
+                                  "b": (l, t, r, b), "clickable": n.get("clickable") == "true"})
                 return nodes
             except ET.ParseError:
                 pass
@@ -471,13 +471,22 @@ def add_app_to_sidebar(label, step):
     time.sleep(1.5)
     dismiss_ime()
     rect = win["frame"]
-    rows = [n for n in dump() if n["text"] == label and inside(n, rect)]
+    nodes = dump()
+    rows = [n for n in nodes if n["text"] == label and inside(n, rect)]
     found = bool(rows)
     if not found:
         note("the Apps tool did not list %s, so it could not be added to the sidebar" % label)
         shot(step + "-NOTE-no-row")
     else:
-        tap_xy(rect[2] - dp(20), rows[0]["y"])
+        row = rows[0]
+        # the + toggle is the rightmost clickable view on the row that carries no text
+        toggles = [n for n in nodes if n["clickable"] and not n["text"] and inside(n, rect)
+                   and abs(n["y"] - row["y"]) <= dp(24)]
+        if toggles:
+            t = max(toggles, key=lambda n: n["x"])
+            tap_xy(t["x"], t["y"])
+        else:
+            tap_xy(rect[2] - dp(32), row["y"])
         time.sleep(2)
     close_window(win)
     wait_until(lambda: not modules(), 15)
