@@ -1,0 +1,8 @@
+build/
+.gradle/
+local.properties
+*.keystore
+*.jks
+*.p12
+ci/__pycache__/
+smoke-out/
