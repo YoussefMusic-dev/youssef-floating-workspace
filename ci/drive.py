@@ -466,38 +466,63 @@ def close_panel():
 ROWTAP = []
 
 
-def launch_app_from_tools(label, step):
-    """Open the Apps tool, filter to one app and tap its row, which launches it and puts it in the
-    sidebar's Recent tab (Store.addRecent). The row tap is the label node itself, not a guessed offset."""
+def app_row_nodes(win_rect, label):
+    """App rows in the Apps tool. The filter field holds the typed query, so it can carry the same
+    text as the label; only nodes below the field's bottom edge count as rows."""
+    nodes = dump()
+    fields = [n for n in nodes if "EditText" in (n.get("cls") or "") and inside(n, win_rect)]
+    floor = max([n["b"][3] for n in fields] or [win_rect[1]])
+    rows = [n for n in nodes if n["text"] == label and inside(n, win_rect)
+            and n["b"][1] >= floor and "EditText" not in (n.get("cls") or "")]
+    return sorted(rows, key=lambda n: n["y"])
+
+
+def row_tap_probe(label, step):
+    """Tap one app row in the Apps tool and check logcat for that app's activity start."""
     win = open_tool("Apps", step)
     tap_edittext(win["frame"], step=step + " filter")
     adb("shell", "input", "text", label)
     time.sleep(1.5)
     dismiss_ime()
     time.sleep(1)
-    nodes = dump()
-    rows = [n for n in nodes if n["text"] == label and inside(n, win["frame"])]
-    ok = bool(rows)
-    if ok:
-        adb("logcat", "-c")
-        tap_xy(rows[0]["x"], rows[0]["y"])
-        time.sleep(5)
-        lg = adb("logcat", "-d")
-        started = [l for l in lg.splitlines() if "START u0" in l and "com.android.settings/" in l and "FallbackHome" not in l]
-        ROWTAP.append((step, bool(started), started[:1]))
-        note("ROW TAP RESULT (%s): activity start for the app in logcat = %s %s" % (step, bool(started), started[:1]))
-        if not started:
-            # toggle route: the + button at the right end of the row adds it to the sidebar's own grid
-            tg = [n for n in nodes if n["clickable"] and not n["text"] and inside(n, win["frame"])
-                  and abs(n["y"] - rows[0]["y"]) <= dp(24)]
-            if tg:
-                t = max(tg, key=lambda n: n["x"]); tap_xy(t["x"], t["y"])
-    else:
-        note("the Apps tool did not list %s" % label)
+    rows = app_row_nodes(win["frame"], label)
+    if not rows:
+        note("ROW TAP PROBE (%s): no '%s' row below the filter field" % (step, label))
         shot(step + "-NOTE-no-row")
+        close_window(win)
+        wait_until(lambda: not modules(), 15)
+        return False
+    row = rows[0]
+    adb("logcat", "-c")
+    tap_xy(row["x"], row["y"])
+    time.sleep(6)
+    starts = [l.split("START u0 ")[-1][:110] for l in adb("logcat", "-d").splitlines()
+              if "START u0" in l and PKG not in l and "FallbackHome" not in l]
+    ROWTAP.append((label, bool(starts)))
+    note("ROW TAP RESULT (app '%s'): activity start in logcat = %s %s" % (label, bool(starts), starts[:1]))
+    shot("rowtap-" + re.sub(r"[^A-Za-z0-9]+", "_", label))
     close_window(win)
     wait_until(lambda: not modules(), 15)
-    return ok
+    adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
+    time.sleep(3)
+    return bool(starts)
+
+
+def sidebar_find(rect, query, label):
+    """One query, then both tabs: an app lands in Recent when it is launched and in All when it is
+    added with the row's + toggle."""
+    tap_edittext(rect, step="sidebar search")
+    adb("shell", "input", "text", query)
+    time.sleep(1.5)
+    dismiss_ime()
+    time.sleep(1)
+    for tabname in ["Recent", "All"]:
+        tap_in(rect, tabname, step="tab " + tabname)
+        time.sleep(1.2)
+        cells = [n for n in dump() if n["text"] == label and inside(n, rect)]
+        if cells:
+            return cells
+    return []
 
 
 def sidebar_cell(rect, query, label):
@@ -536,8 +561,13 @@ else:
 close_window(compat)
 wait_until(lambda: not modules(), 15)
 
-# a real installed app has to be launched once so the sidebar's Recent tab has something in it
-launched_settings = launch_app_from_tools("Settings", "apps tool settings")
+# the Apps tool row tap: two different apps, each checked against logcat
+for cand in ["Settings", "Files", "Contacts", "Calendar", "Chrome", "Clock"]:
+    if len(ROWTAP) >= 2:
+        break
+    row_tap_probe(cand, "row tap " + cand.lower())
+check("20 Apps tool row taps recorded: %s"
+      % ", ".join("%s -> activity start %s" % (l, ok) for l, ok in ROWTAP))
 adb("logcat", "-c")
 adb("shell", "am", "start", "-n", "com.android.settings/.Settings")
 time.sleep(4)
@@ -545,17 +575,14 @@ ctl = [l for l in adb("logcat", "-d").splitlines() if "START u0" in l and "com.a
 note("CONTROL: adb am start Settings shows an activity start in logcat = %s" % bool(ctl))
 adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
 time.sleep(3)
-check("20 launched the Settings app from the Apps tool (sidebar recents now has it): %s" % launched_settings)
 
 second = None
 panel_rect = open_panel("split")
 tap_in(panel_rect, "Split", step="Split launch mode")
 time.sleep(1)
-tap_in(panel_rect, "All", step="All tab")
-time.sleep(1)
-cells = sidebar_cell(panel_rect, "com.android.settings", "Settings") if launched_settings else []
+cells = sidebar_find(panel_rect, "com.android.settings", "Settings")
 if not cells:
-    note("no Settings app cell appeared in the sidebar Recent tab, so the split route was not driven")
+    note("no Settings app cell appeared in the sidebar, so the split route was not driven")
     shot("21-NOTE-no-sidebar-app")
     check("21 split route could not be driven (no app cell in the sidebar)")
 else:
@@ -641,14 +668,14 @@ else:
 close_window(compat)
 wait_until(lambda: not modules(), 15)
 
-launched_again = launch_app_from_tools("Settings", "apps tool settings for floating")
+row_tap_probe("Settings", "row tap settings after reboot")
 panel_rect = open_panel("floating")
 tap_in(panel_rect, "Floating", step="Floating launch mode")
 time.sleep(1)
 tap_in(panel_rect, "Recent", step="Recent tab for the floating test")
 time.sleep(1)
 # the built-in Settings module shares the label, so filter by package name to get the real app
-cells = sidebar_cell(panel_rect, "com.android.settings", "Settings") if launched_again else []
+cells = sidebar_find(panel_rect, "com.android.settings", "Settings")
 if not cells:
     note("no Settings app cell appeared in the sidebar for the floating test")
     shot("25-NOTE-no-settings-cell")
