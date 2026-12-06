@@ -200,7 +200,9 @@ def check(step, text=None, exact=False):
 
 
 def close_window(w):
-    tap_xy(w["frame"][2] - dp(25), w["frame"][1] + dp(21))
+    # close button sits in the title bar, 30dp wide with 6dp bar padding; the 26dp corner
+    # resize handle covers the outer 26dp, so tap the part of the button it does not cover
+    tap_xy(w["frame"][2] - dp(31), w["frame"][1] + dp(21))
     time.sleep(2)
 
 
