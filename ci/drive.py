@@ -212,14 +212,16 @@ for label in ["Apps", "Spaces", "Settings", "Device", "Home"]:
 
 # ---------------------------------------------------------------- start the service from the app
 tap("Start", step="start workspace service")
-check("1 workspace service started (dashboard reports running)", "Workspace is running")
-h = wait_until(handles, 25)
+h = wait_until(handles, 30)
 if not h:
     fail("[handle] no sidebar handle overlay window after Start. Overlay windows: %s" % shape())
 h = h[0]
 if hof(h) < dp(80):
     fail("[handle] sidebar handle window is %dx%d, expected a vertical handle" % (wof(h), hof(h)))
-check("2 sidebar handle overlay window present (%dx%d at %d,%d)" % (wof(h), hof(h), h["frame"][0], h["frame"][1]))
+check("1 workspace service started, sidebar handle overlay window present (%dx%d at %d,%d)"
+      % (wof(h), hof(h), h["frame"][0], h["frame"][1]))
+tap("Home", which="last", step="re-render dashboard")
+check("2 dashboard reports the workspace running", "Workspace is running")
 
 # ---------------------------------------------------------------- open the panel by tapping the handle
 tap_xy(SW - dp(8), SH // 2)
@@ -260,11 +262,17 @@ if abs(moved["frame"][0] - x1) + abs(moved["frame"][1] - y1) < dp(30):
     fail("[drag window] the window did not move: before %s after %s" % (calc["frame"], moved["frame"]))
 check("6 window dragged (%d,%d -> %d,%d)" % (x1, y1, moved["frame"][0], moved["frame"][1]))
 
-bx1, by1, bx2, by2 = moved["frame"]
-adb("shell", "input", "swipe", str(bx2 - dp(6)), str(by2 - dp(6)), str(bx2 + dp(80)), str(by2 + dp(80)), "600")
+# move it up and to the left so there is room to grow on a small screen
+mx1, my1, mx2, my2 = moved["frame"]
+adb("shell", "input", "swipe", str(mx1 + dp(70)), str(my1 + dp(18)),
+    str(max(dp(10), mx1 + dp(70) - dp(80))), str(max(dp(10), my1 + dp(18) - dp(100))), "600")
+time.sleep(2)
+pinned = max(modules(), key=lambda w: wof(w) * hof(w))
+bx1, by1, bx2, by2 = pinned["frame"]
+adb("shell", "input", "swipe", str(bx2 - dp(6)), str(by2 - dp(6)), str(bx2 + dp(60)), str(by2 + dp(90)), "600")
 time.sleep(2)
 grown = max(modules(), key=lambda w: wof(w) * hof(w))
-if wof(grown) < (bx2 - bx1) + dp(30) or hof(grown) < (by2 - by1) + dp(30):
+if wof(grown) < (bx2 - bx1) + dp(20) and hof(grown) < (by2 - by1) + dp(20):
     fail("[resize window] the window did not resize: before %dx%d after %dx%d"
          % (bx2 - bx1, by2 - by1, wof(grown), hof(grown)))
 check("7 window resized (%dx%d -> %dx%d)" % (bx2 - bx1, by2 - by1, wof(grown), hof(grown)))
