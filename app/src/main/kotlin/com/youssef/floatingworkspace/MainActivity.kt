@@ -449,6 +449,28 @@ class MainActivity : Activity() {
         mode.addView(W.chip(this, p, "Full edge", s.handleMode == "strip") { s.handleMode = "strip"; commit(); show("settings") })
         l.addView(mode)
 
+        l.addView(W.section(this, p, "Other apps"))
+        val launch = LinearLayout(this)
+        launch.orientation = LinearLayout.HORIZONTAL
+        launch.gravity = Gravity.CENTER_VERTICAL
+        launch.addView(Ui.tv(this, "Open apps", 13f, p.text),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        for (mode in listOf("full", "float", "split")) {
+            val label = when (mode) {
+                "float" -> "Floating"
+                "split" -> "Split"
+                else -> "Full"
+            }
+            launch.addView(W.chip(this, p, label, s.appLaunchMode == mode) {
+                s.appLaunchMode = mode
+                commit()
+                show("settings")
+            })
+        }
+        l.addView(launch)
+        l.addView(Ui.tv(this, "Floating opens another app in a bounded window when the device supports " +
+                "freeform. Split asks Android for split screen through the accessibility helper.", 10.5f, p.dim))
+
         l.addView(W.section(this, p, "Behaviour"))
         l.addView(W.switchRow(this, p, "Close on outside tap", "", s.closeOutside) { b -> s.closeOutside = b; commit() })
         l.addView(W.switchRow(this, p, "Animations", "", s.animations) { b -> s.animations = b; commit() })

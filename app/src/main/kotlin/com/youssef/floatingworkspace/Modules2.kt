@@ -554,47 +554,135 @@ object SplitModule : WsModule {
         val col = W.body(ctx, p)
         var first = ""
         var second = ""
-        val firstTv = Ui.tv(ctx, "Top: not selected", 12.5f, p.text)
-        val secondTv = Ui.tv(ctx, "Bottom: not selected", 12.5f, p.text)
-        fun picker(which: Int) {
+        val firstTv = Ui.tv(ctx, "First app: not selected", 12.5f, p.text)
+        val secondTv = Ui.tv(ctx, "Second app: not selected", 12.5f, p.text)
+        val logView = Ui.tv(ctx, "", 11f, p.dim)
+
+        fun append(line: String) {
+            val old = logView.text?.toString() ?: ""
+            logView.text = if (old.isEmpty()) line else old + "\n" + line
+        }
+
+        fun pick(which: Int) {
             val apps = Apps.launchable(ctx)
             val labels = apps.map { it.label }.toTypedArray()
-            android.app.AlertDialog.Builder(ctx).setTitle("Choose an app")
+            android.app.AlertDialog.Builder(ctx)
+                .setTitle("Choose an app")
                 .setItems(labels) { _, i ->
-                    if (which == 1) { first = apps[i].pkg; firstTv.text = "Top: " + apps[i].label }
-                    else { second = apps[i].pkg; secondTv.text = "Bottom: " + apps[i].label }
-                }.showOverlay(ctx)
+                    if (which == 1) {
+                        first = apps[i].pkg
+                        firstTv.text = "First app: " + apps[i].label
+                    } else {
+                        second = apps[i].pkg
+                        secondTv.text = "Second app: " + apps[i].label
+                    }
+                }
+                .showOverlay(ctx)
         }
-        col.addView(Ui.tv(ctx, "Native Android split-screen", 14f, p.text, true))
-        col.addView(W.gap(ctx, 6))
+
+        // ---- split helper status
+        val helperOn = A11ySplitService.enabled(ctx)
+        val status = Ui.col(ctx)
+        status.background = Ui.round(p.surface2, Ui.dp(ctx, 14f))
+        status.setPadding(Ui.dp(ctx, 12f), Ui.dp(ctx, 12f), Ui.dp(ctx, 12f), Ui.dp(ctx, 12f))
+        val statusRow = Ui.row(ctx)
+        statusRow.addView(Ui.tv(ctx, "Split helper", 13f, p.text, true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        statusRow.addView(W.badge(ctx, p, if (helperOn) "ON" else "OFF", if (helperOn) p.ok else p.warn))
+        status.addView(statusRow)
+        status.addView(W.gap(ctx, 4))
+        status.addView(Ui.tv(ctx, if (helperOn)
+            "Android lets this app ask for split screen through the accessibility helper."
+        else "Off. Android only allows an app to request split screen through an accessibility service " +
+                "that you enable yourself.", 11f, p.dim))
+        if (!helperOn) {
+            status.addView(W.gap(ctx, 8))
+            status.addView(Ui.btn(ctx, "Enable split helper", p.accent, p.bg, p) {
+                A11ySplitService.openSettings(ctx)
+                host.toast("Enable Floating Workspace split helper")
+            })
+        }
+        col.addView(status)
+
+        // ---- one tap split
+        col.addView(W.section(ctx, p, "One tap split"))
         col.addView(firstTv)
         col.addView(W.gap(ctx, 4))
         col.addView(secondTv)
         col.addView(W.gap(ctx, 8))
-        val row = Ui.row(ctx)
-        row.addView(Ui.btn(ctx, "Pick top", Color.TRANSPARENT, p.text, p) { picker(1) })
-        row.addView(Ui.wspace(ctx, 8))
-        row.addView(Ui.btn(ctx, "Pick bottom", Color.TRANSPARENT, p.text, p) { picker(2) })
-        col.addView(row)
+        val pickRow = Ui.row(ctx)
+        pickRow.addView(Ui.btn(ctx, "Pick first", Color.TRANSPARENT, p.text, p) { pick(1) })
+        pickRow.addView(Ui.wspace(ctx, 8))
+        pickRow.addView(Ui.btn(ctx, "Pick second", Color.TRANSPARENT, p.text, p) { pick(2) })
+        col.addView(pickRow)
         col.addView(W.gap(ctx, 8))
-        col.addView(Ui.btn(ctx, "Open in split screen", p.accent, p.bg, p) {
+        col.addView(Ui.btn(ctx, "Open both in split screen", p.accent, p.bg, p) {
             if (first.isEmpty() || second.isEmpty()) {
                 host.toast("Pick both apps first")
             } else {
-                val msg = Split.openNative(ctx, first, second)
-                host.toast(msg)
+                logView.text = ""
+                External.launchSplit(ctx, first, second) { line -> append(line) }
             }
         })
-        col.addView(W.gap(ctx, 10))
-        col.addView(Ui.tv(ctx, "How Android and MIUI handle this: the app opens the first app, then asks for the " +
-                "second with FLAG_ACTIVITY_LAUNCH_ADJACENT. MIUI only honours that while the device is already in " +
-                "split mode, so if the second app opens full screen, open Recents, tap the app icon and choose " +
-                "Split screen. That is a system limit, not something an app can override.", 10.5f, p.dim))
-        col.addView(W.gap(ctx, 14))
-        col.addView(Ui.tv(ctx, "Workspace internal split", 14f, p.text, true))
         col.addView(W.gap(ctx, 6))
-        col.addView(Ui.tv(ctx, "Two workspace modules side by side inside two real floating windows, with a " +
-                "divider you control by moving the windows. This is the workspace's own engine, not Android split-screen.",
+        col.addView(logView)
+        col.addView(W.gap(ctx, 8))
+        col.addView(Ui.tv(ctx, External.HOW_SPLIT, 10.5f, p.dim))
+
+        // ---- floating windows for other apps
+        col.addView(W.section(ctx, p, "Floating window for another app"))
+        val freeform = External.freeformLikely(ctx)
+        val ff = Ui.col(ctx)
+        ff.background = Ui.round(p.surface2, Ui.dp(ctx, 14f))
+        ff.setPadding(Ui.dp(ctx, 12f), Ui.dp(ctx, 12f), Ui.dp(ctx, 12f), Ui.dp(ctx, 12f))
+        val ffRow = Ui.row(ctx)
+        ffRow.addView(Ui.tv(ctx, "Freeform support", 13f, p.text, true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        ffRow.addView(W.badge(ctx, p, if (freeform) "DETECTED" else "NOT OFFERED", if (freeform) p.ok else p.danger))
+        ff.addView(ffRow)
+        ff.addView(W.gap(ctx, 4))
+        ff.addView(Ui.tv(ctx, if (freeform)
+            "This device reports freeform windows. Asking an app for a bounded window should work."
+        else "This device does not report freeform windows, so Android will open other apps full screen. " +
+                "That is a system capability, not something this app can create.", 11f, p.dim))
+        ff.addView(W.gap(ctx, 8))
+        val ffRow2 = Ui.row(ctx)
+        ffRow2.addView(Ui.btn(ctx, "Try floating", Color.TRANSPARENT, p.text, p) {
+            if (first.isEmpty()) {
+                host.toast("Pick the first app above")
+            } else {
+                val msg = External.launchFloating(ctx, first, External.defaultFloatingBounds(ctx))
+                host.toast(msg)
+                append(msg)
+            }
+        })
+        ffRow2.addView(Ui.wspace(ctx, 8))
+        ffRow2.addView(Ui.btn(ctx, "Developer options", Color.TRANSPARENT, p.text, p) {
+            External.openDeveloperOptions(ctx)
+        })
+        ff.addView(ffRow2)
+        col.addView(ff)
+        col.addView(W.gap(ctx, 8))
+        col.addView(Ui.tv(ctx, External.HOW_FREEFORM, 10.5f, p.dim))
+
+        col.addView(W.section(ctx, p, "MIUI and HyperOS small window"))
+        col.addView(Ui.tv(ctx,
+            "Xiaomi phones have a small floating window of their own. No app can start it for another app: " +
+            "you open the app, open recent apps, long-press its card and tap the floating window icon. " +
+            "The helper can open recent apps for you so this is two taps.", 11f, p.text))
+        val mrow = Ui.row(ctx)
+        mrow.addView(Ui.btn(ctx, "Show recent apps", Color.TRANSPARENT, p.text, p) {
+            val msg = External.showRecents(ctx)
+            host.toast(msg)
+        })
+        mrow.addView(W.badge(ctx, p, if (A11ySplitService.enabled(ctx)) "HELPER ON" else "HELPER OFF",
+            if (A11ySplitService.enabled(ctx)) p.ok else p.dim))
+        col.addView(mrow)
+
+        // ---- workspace internal split
+        col.addView(W.section(ctx, p, "Workspace internal split"))
+        col.addView(Ui.tv(ctx, "Two workspace tools side by side or stacked, each in a real floating window " +
+                "that you can move and resize. This is the workspace engine, not Android split-screen.",
             10.5f, p.dim))
         col.addView(W.gap(ctx, 8))
         val row2 = Ui.row(ctx)
@@ -616,32 +704,6 @@ object SplitModule : WsModule {
         })
         col.addView(row3)
         return W.scroll(ctx, col)
-    }
-}
-
-object Split {
-    /** Opens the first app full screen, then requests the second adjacent to it. Returns a user-facing result. */
-    fun openNative(ctx: Context, pkgA: String, pkgB: String): String {
-        val a = try { ctx.packageManager.getLaunchIntentForPackage(pkgA) } catch (e: Exception) { null }
-        if (a == null) return "First app cannot be launched"
-        a.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-        try {
-            ctx.startActivity(a)
-        } catch (e: Exception) {
-            return "First app could not be opened"
-        }
-        Handler(Looper.getMainLooper()).postDelayed({
-            val b = try { ctx.packageManager.getLaunchIntentForPackage(pkgB) } catch (e: Exception) { null }
-            if (b != null) {
-                b.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
-                        Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
-                try {
-                    ctx.startActivity(b)
-                } catch (e: Exception) {
-                }
-            }
-        }, 1200)
-        return "Requested split; MIUI decides whether it applies"
     }
 }
 
@@ -760,6 +822,25 @@ object SettingsModule : WsModule {
         col.addView(W.sliderRow(ctx, p, "Auto-hide after", s.autoHideMs / 1000, 0, 30, " s") { v ->
             s.autoHideMs = v * 1000; commit()
         })
+
+        col.addView(W.section(ctx, p, "Other apps"))
+        val launchRow = Ui.row(ctx)
+        launchRow.addView(Ui.tv(ctx, "Open apps", 13f, p.text),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        for (mode in listOf("full", "float", "split")) {
+            val label = when (mode) {
+                "float" -> "Floating"
+                "split" -> "Split"
+                else -> "Full"
+            }
+            launchRow.addView(W.chip(ctx, p, label, s.appLaunchMode == mode) {
+                s.appLaunchMode = mode
+                commit()
+            })
+        }
+        col.addView(launchRow)
+        col.addView(Ui.tv(ctx, "What a tap on an app in the sidebar does. Floating needs freeform support on " +
+                "the device; split needs the split helper.", 10f, p.dim))
 
         col.addView(W.section(ctx, p, "Performance"))
         val perfRow = Ui.row(ctx)

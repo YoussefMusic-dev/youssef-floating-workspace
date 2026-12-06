@@ -11,8 +11,8 @@ android {
         applicationId = "com.youssef.floatingworkspace"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "1.1.0"
     }
 
     // Kotlin sources live in src/main/kotlin
@@ -48,3 +48,11 @@ android {
         jvmTarget = "1.8"
     }
 }
+
+// Reject the build if the manifest declares components the app does not document. The expected
+// set lives in ci/manifest_guard.py, so a new exported service or provider cannot slip through.
+val manifestGuard = tasks.register<Exec>("manifestGuard") {
+    workingDir = project.projectDir
+    commandLine("python3", "${rootProject.projectDir}/ci/manifest_guard.py", "src/main/AndroidManifest.xml")
+}
+tasks.named("preBuild").configure { dependsOn(manifestGuard) }

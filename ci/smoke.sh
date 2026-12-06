@@ -17,6 +17,9 @@ adb wait-for-device
 adb install -r -g "$APK" || fail "install failed"
 adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow || fail "could not grant SYSTEM_ALERT_WINDOW"
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null
+adb shell dumpsys package $PKG > "$OUT/package.txt" 2>&1
+grep -q "A11ySplitService" "$OUT/package.txt" || fail "the accessibility split helper is missing from the installed app"
+grep -q "BIND_ACCESSIBILITY_SERVICE" "$OUT/package.txt" || fail "the split helper is not bound to BIND_ACCESSIBILITY_SERVICE"
 echo "appops: $(adb shell appops get $PKG SYSTEM_ALERT_WINDOW | tr -d '\r')"
 
 SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"

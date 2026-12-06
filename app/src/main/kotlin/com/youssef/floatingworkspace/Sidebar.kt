@@ -350,6 +350,26 @@ class Sidebar(val svc: WorkspaceService) {
         }
         renderTabs()
 
+        // how external apps open from here
+        val modeCap = Ui.tv(svc, "OPEN OTHER APPS AS", 9.5f, p.dim, true)
+        val capLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        capLp.topMargin = dp(10f)
+        panelView.addView(modeCap, capLp)
+        val modeRow = LinearLayout(svc)
+        modeRow.orientation = LinearLayout.HORIZONTAL
+        modeRow.gravity = Gravity.CENTER_VERTICAL
+        val mlp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        mlp.topMargin = dp(8f)
+        panelView.addView(modeRow, mlp)
+        for ((key, label) in listOf(Pair("full", "Full"), Pair("float", "Floating"), Pair("split", "Split"))) {
+            modeRow.addView(W.chip(svc, p, label, Store.settings.appLaunchMode == key) {
+                Store.settings.appLaunchMode = key
+                Store.save()
+                if (key == "split" && !A11ySplitService.enabled(svc)) explainSplit()
+                buildPanel()
+            })
+        }
+
         // grid
         val scroll = ScrollView(svc)
         val grid = LinearLayout(svc)
@@ -491,9 +511,17 @@ class Sidebar(val svc: WorkspaceService) {
             when (item.type) {
                 "module" -> svc.engine.openModule(item.module)
                 "folder" -> openFolder(item)
-                else -> {
-                    Apps.launch(svc, item.pkg, item.cls)
-                    if (Store.settings.closeOutside) closePanel()
+                else -> when (Store.settings.appLaunchMode) {
+                    "float" -> {
+                        val msg = External.launchFloating(svc, item.pkg, External.defaultFloatingBounds(svc))
+                        Ui.toastShort(svc, msg)
+                        if (Store.settings.closeOutside) closePanel()
+                    }
+                    "split" -> pickSecond(item.pkg)
+                    else -> {
+                        Apps.launch(svc, item.pkg, item.cls)
+                        if (Store.settings.closeOutside) closePanel()
+                    }
                 }
             }
         }
@@ -554,6 +582,36 @@ class Sidebar(val svc: WorkspaceService) {
                     "folder" -> openFolder(child)
                     else -> Apps.launch(svc, child.pkg, child.cls)
                 }
+            }
+            .showOverlay(svc)
+    }
+
+    private fun explainSplit() {
+        val p = Palette.current()
+        android.app.AlertDialog.Builder(svc)
+            .setTitle("Split screen needs the helper")
+            .setMessage("Android only lets an app ask for split screen through an accessibility service " +
+                    "that you enable yourself. The helper cannot read screen content, cannot see typing and " +
+                    "does not watch any app. It sends the system split action and nothing else.")
+            .setPositiveButton("Enable helper") { _, _ -> A11ySplitService.openSettings(svc) }
+            .setNegativeButton("Not now", null)
+            .showOverlay(svc)
+    }
+
+    private fun pickSecond(firstPkg: String) {
+        val apps = Apps.launchable(svc).filter { it.pkg != firstPkg }
+        if (apps.isEmpty()) {
+            Ui.toastShort(svc, "No other apps to split with")
+            return
+        }
+        val labels = apps.map { it.label }.toTypedArray()
+        android.app.AlertDialog.Builder(svc)
+            .setTitle("Split with")
+            .setItems(labels) { _, i ->
+                val second = apps[i].pkg
+                if (!A11ySplitService.enabled(svc)) explainSplit()
+                External.launchSplit(svc, firstPkg, second) { line -> Ui.toastShort(svc, line) }
+                if (Store.settings.closeOutside) closePanel()
             }
             .showOverlay(svc)
     }

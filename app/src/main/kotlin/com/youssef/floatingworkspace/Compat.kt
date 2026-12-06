@@ -214,6 +214,23 @@ object Compat {
                 null, null)
         )
         out.add(
+            Check("Split screen helper", if (A11ySplitService.enabled(ctx)) OK else PARTIAL,
+                if (A11ySplitService.enabled(ctx))
+                    "Enabled: this app can ask the system for split screen, so one-tap split works"
+                else "Off. Without it the app cannot request split screen; it can only open apps full screen.",
+                if (A11ySplitService.enabled(ctx)) null else "Enable helper",
+                if (A11ySplitService.enabled(ctx)) null else ({ A11ySplitService.openSettings(ctx) }))
+        )
+        out.add(
+            Check("Floating windows for other apps", if (External.freeformLikely(ctx)) OK else NO,
+                if (External.freeformLikely(ctx))
+                    "Freeform support detected, so other apps can be asked to open in a window"
+                else "No freeform support reported (setting value ${External.freeformSetting(ctx)}). " +
+                        "Android will open other apps full screen; only workspace tools can float.",
+                if (External.freeformLikely(ctx)) null else "Developer options",
+                if (External.freeformLikely(ctx)) null else ({ External.openDeveloperOptions(ctx) }))
+        )
+        out.add(
             Check("Memory", if (isLowRam(ctx)) PARTIAL else OK,
                 if (isLowRam(ctx)) "System reports a low-RAM device: Battery saver mode recommended"
                 else "Not flagged as low-RAM; ${Runtime.getRuntime().maxMemory() / (1024 * 1024)} MB heap limit for this app",

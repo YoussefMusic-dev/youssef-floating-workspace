@@ -188,6 +188,7 @@ class Settings {
     var radiusDp: Int = 20
     var showRecents: Boolean = true
     var haptic: Boolean = true
+    var appLaunchMode: String = "full"   // full | float | split
 
     fun toJson(): JSONObject {
         val o = JSONObject()
@@ -197,6 +198,7 @@ class Settings {
         o.put("handleMode", handleMode); o.put("sensitivity", sensitivity.toDouble())
         o.put("cols", gridCols); o.put("closeOutside", closeOutside); o.put("anim", animations)
         o.put("radius", radiusDp); o.put("recents", showRecents); o.put("haptic", haptic)
+        o.put("launchMode", appLaunchMode)
         return o
     }
 
@@ -220,6 +222,7 @@ class Settings {
             s.radiusDp = o.optInt("radius", 20)
             s.showRecents = o.optBoolean("recents", true)
             s.haptic = o.optBoolean("haptic", true)
+            s.appLaunchMode = o.optString("launchMode", "full")
             return s
         }
     }

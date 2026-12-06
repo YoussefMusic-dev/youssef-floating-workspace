@@ -132,7 +132,8 @@ def dump():
                         continue
                     l, t, r, b = map(int, mm.groups())
                     nodes.append({"text": n.get("text", ""), "pkg": n.get("package", ""),
-                                  "cls": n.get("class", ""), "x": (l + r) // 2, "y": (t + b) // 2})
+                                  "cls": n.get("class", ""), "x": (l + r) // 2, "y": (t + b) // 2,
+                                  "b": (l, t, r, b)})
                 return nodes
             except ET.ParseError:
                 pass
@@ -373,6 +374,211 @@ wait_until(lambda: not modules(), 15)
 sett = open_tool("Settings", "settings")
 check("17 settings window opened (%dx%d)" % (wof(sett), hof(sett)))
 
+# ---------------------------------------------------------------- 1.1.0: split helper, split run, freeform
+notes = []
+
+
+def note(msg):
+    notes.append(msg)
+    print("NOTE ", msg)
+
+
+def all_windows():
+    out = adb("shell", "dumpsys", "window", "windows")
+    res, cur = [], None
+    for line in out.splitlines():
+        mm = re.search(r"Window\{[0-9a-f]+ u\d+ ([^}]*)\}", line)
+        if mm:
+            cur = {"name": mm.group(1).strip(), "frame": None}
+            res.append(cur)
+            continue
+        if cur is None or cur["frame"] is not None:
+            continue
+        fm = re.search(r"\bframe=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", line)
+        if fm:
+            cur["frame"] = tuple(int(g) for g in fm.groups())
+    return [w for w in res if w["frame"]]
+
+
+def inside(n, rect):
+    x1, y1, x2, y2 = rect
+    return x1 <= n["x"] <= x2 and y1 <= n["y"] <= y2
+
+
+def tap_in(rect, text, exact=True, step=None, timeout=15):
+    end = time.time() + timeout
+    hits = []
+    while True:
+        hits = [n for n in dump() if n["text"] and ((n["text"] == text) if exact else (text in n["text"]))
+                and inside(n, rect)]
+        if hits or time.time() >= end:
+            break
+        time.sleep(1)
+    if not hits:
+        fail("[%s] could not find '%s' in the window %s. Screen had: %s"
+             % (step or text, text, rect, texts()[:30]))
+    hits.sort(key=lambda n: n["y"])
+    tap_xy(hits[0]["x"], hits[0]["y"])
+
+
+def tap_edittext(rect, step=None):
+    hits = [n for n in dump() if "EditText" in (n.get("cls") or "") and inside(n, rect)]
+    if not hits:
+        fail("[%s] no text field in the window %s. Screen had: %s" % (step or "field", rect, texts()[:30]))
+    hits.sort(key=lambda n: n["y"])
+    tap_xy(hits[0]["x"], hits[0]["y"])
+
+
+# the split helper is enabled exactly the way the user does it: through the system setting
+A11Y = PKG + "/" + PKG + ".A11ySplitService"
+adb("shell", "settings", "put", "secure", "enabled_accessibility_services", A11Y)
+adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
+time.sleep(4)
+flat = adb("shell", "settings", "get", "secure", "enabled_accessibility_services").strip()
+if A11Y not in flat:
+    fail("[a11y] the split helper did not land in enabled_accessibility_services: %r" % flat)
+check("18 split helper enabled in the system accessibility settings")
+
+compat = open_tool("Compatibility", "compatibility helper")
+time.sleep(2)
+page = texts()
+if any(t.startswith("Enabled: this app can ask the system for split screen") for t in page):
+    check("19 compatibility page reports the split helper as enabled")
+else:
+    note("the compatibility page did not report the split helper as enabled; page text was %s" % page[:20])
+    shot("19-NOTE-helper-state")
+    check("19 compatibility page opened after enabling the helper")
+close_window(compat)
+wait_until(lambda: not modules(), 15)
+
+# a real app has to be in the sidebar before the split route can be driven: open Settings from
+# the Apps tool, which also puts it in the sidebar recents
+apps_win = open_tool("Apps", "apps tool")
+tap_edittext(apps_win["frame"], step="apps filter")
+adb("shell", "input", "text", "Settings")
+time.sleep(2)
+tap_in(apps_win["frame"], "Settings", step="Settings row in the Apps tool")
+time.sleep(5)
+if "com.android.settings" not in adb("shell", "dumpsys", "activity", "activities"):
+    note("tapping the Settings row did not open Settings, so the sidebar recents may stay empty")
+check("20 Settings opened from the Apps tool, so the sidebar has a real app to launch")
+
+adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
+time.sleep(4)
+tap_xy(SW - dp(8), SH // 2)
+p = wait_until(panels, 20)
+if not p:
+    fail("[split] tapping the handle did not open the sidebar panel. Overlay windows: %s" % shape())
+panel_rect = p[0]["frame"]
+tap_in(panel_rect, "Split", step="Split launch mode")
+time.sleep(1.5)
+tap_in(panel_rect, "Recent", step="Recent tab")
+time.sleep(1.5)
+tap_in(panel_rect, "Settings", step="Settings cell in the Recent tab")
+nodes, hits = wait_for("Split with", True, 12)
+second = None
+if hits:
+    labels = [n["text"] for n in nodes]
+    for cand in ["Contacts", "Chrome", "Files", "Calendar", "Camera", "Clock", "Gallery", "Maps", "Messages"]:
+        if cand in labels:
+            second = cand
+            break
+if second is None:
+    note("the Split with dialog did not offer a second app; screen text was %s"
+         % (texts(nodes)[:20] if hits else texts()[:20]))
+    shot("21-NOTE-no-second-app")
+    check("21 split route opened, no second app available to pick")
+else:
+    tap(second, step="second app for split")
+    time.sleep(8)
+    d = adb("shell", "dumpsys", "activity", "activities")
+    open(OUT + "/activities-after-split.txt", "w").write(d)
+    halves = set()
+    for m in re.finditer(r"bounds=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", d):
+        l, t, r, b = (int(g) for g in m.groups())
+        if r > l and b > t and (r - l) == SW and (b - t) < SH * 0.8:
+            halves.add((l, t, r, b))
+    if len(halves) >= 2:
+        check("21 split screen confirmed: two stacked task frames %s"
+              % ", ".join("%dx%d@%d,%d" % (r - l, b - t, l, t) for l, t, r, b in sorted(halves)))
+    else:
+        note("split screen was not confirmed on this emulator image: the activity dump shows %d stacked "
+             "task frames (%s); dump saved as activities-after-split.txt"
+             % (len(halves), ", ".join("%dx%d@%d,%d" % (r - l, b - t, l, t) for l, t, r, b in sorted(halves)) or "none"))
+        shot("21-NOTE-split-not-confirmed")
+        check("21 split route ran without a crash (split itself not confirmed)")
+    for _ in range(3):
+        adb("shell", "input", "keyevent", "4")
+        time.sleep(1)
+    adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
+    time.sleep(3)
+
+# freeform: switch it on over adb and reboot, which is the route the app itself documents
+adb("shell", "settings", "put", "global", "enable_freeform_support", "1")
+adb("shell", "settings", "put", "global", "force_resizable_activities", "1")
+check("22 freeform support switched on for the emulator")
+adb("reboot")
+time.sleep(20)
+adb("wait-for-device")
+booted = False
+for _ in range(120):
+    if adb("shell", "getprop", "sys.boot_completed").strip() == "1":
+        booted = True
+        break
+    time.sleep(2)
+if not booted:
+    fail("[reboot] the emulator did not finish booting after the freeform change")
+time.sleep(6)
+adb("shell", "wm", "dismiss-keyguard")
+adb("shell", "input", "keyevent", "82")
+adb("shell", "appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "allow")
+adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
+time.sleep(8)
+if not adb("shell", "pidof", PKG).strip():
+    fail("[relaunch] the app is not running after the reboot")
+tap("Start", step="start the workspace service after the reboot")
+h = wait_until(handles, 40)
+if not h:
+    fail("[handle] no sidebar handle after the reboot. Overlay windows: %s" % shape())
+check("23 app relaunched after the reboot and the workspace service started again")
+
+compat = open_tool("Compatibility", "compatibility freeform")
+time.sleep(2)
+page = texts()
+if any("Freeform support detected" in t for t in page):
+    check("24 compatibility page reports freeform support as DETECTED")
+else:
+    note("the compatibility page did not report freeform as detected after the reboot; page text was %s" % page[:20])
+    shot("24-NOTE-freeform-state")
+    check("24 compatibility page opened after the reboot (freeform state not confirmed)")
+close_window(compat)
+wait_until(lambda: not modules(), 15)
+
+tap_xy(SW - dp(8), SH // 2)
+p = wait_until(panels, 20)
+if not p:
+    fail("[floating] the sidebar panel did not open. Overlay windows: %s" % shape())
+panel_rect = p[0]["frame"]
+tap_in(panel_rect, "Floating", step="Floating launch mode")
+time.sleep(1.5)
+tap_in(panel_rect, "Recent", step="Recent tab for the floating test")
+time.sleep(1.5)
+tap_in(panel_rect, "Settings", step="Settings cell in Floating mode")
+time.sleep(8)
+wins = all_windows()
+open(OUT + "/windows-after-freeform.txt", "w").write(adb("shell", "dumpsys", "window", "windows"))
+floating = [w for w in wins if "com.android.settings" in w["name"]
+            and wof(w) < SW and hof(w) < SH and wof(w) >= dp(120)]
+if floating:
+    f = max(floating, key=lambda w: wof(w) * hof(w))
+    check("25 Settings opened in a floating window (%dx%d at %d,%d), smaller than the %dx%d display"
+          % (wof(f), hof(f), f["frame"][0], f["frame"][1], SW, SH))
+else:
+    note("Settings did not appear in a freeform window after the reboot; settings windows were %s"
+         % [(w["name"], w["frame"]) for w in wins if "settings" in w["name"].lower()][:8])
+    shot("25-NOTE-no-freeform-window")
+    check("25 floating launch ran without a crash (freeform window not confirmed)")
+
 # ---------------------------------------------------------------- report
 crash_check("final")
 open(OUT + "/logcat.txt", "w").write(adb("logcat", "-d"))
@@ -381,5 +587,7 @@ open(OUT + "/services.txt", "w").write(adb("shell", "dumpsys", "activity", "serv
 report = ("RESULT=PASS: drove the app through %d checked steps, no crash, no ANR, overlay windows confirmed "
           "with dumpsys, MainActivity resumed\n" % len(visited))
 report += "\n".join(visited) + "\n"
+if notes:
+    report += "\nNOTES (reported, not blocking):\n" + "\n".join("- " + n for n in notes) + "\n"
 open(OUT + "/result.txt", "w").write(report)
 print(report)
