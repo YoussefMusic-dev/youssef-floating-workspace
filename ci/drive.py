@@ -58,13 +58,15 @@ def windows():
     for line in out.splitlines():
         mm = re.search(r"Window\{[0-9a-f]+ u\d+ ([^}]*)\}", line)
         if mm:
-            cur = {"name": mm.group(1), "frame": None}
+            cur = {"name": mm.group(1).strip(), "frame": None}
             res.append(cur)
             continue
-        fm = re.search(r"mFrame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", line)
-        if fm and cur is not None and cur["frame"] is None:
+        if cur is None or cur["frame"] is not None:
+            continue
+        fm = re.search(r"\bframe=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", line)
+        if fm:
             cur["frame"] = tuple(int(g) for g in fm.groups())
-    return [w for w in res if PKG in w["name"] and w["frame"]]
+    return [w for w in res if w["name"] == PKG and w["frame"]]
 
 
 def wof(w):
