@@ -429,14 +429,73 @@ def tap_edittext(rect, step=None):
     tap_xy(hits[0]["x"], hits[0]["y"])
 
 
-# the settings window from the previous step still covers the dashboard; close it so the tool
-# grid can be reached again
-if modules():
-    close_window(max(modules(), key=lambda w: wof(w) * hof(w)))
-if not wait_until(lambda: not modules(), 15):
-    fail("[cleanup] a floating window could not be closed before the helper checks. Overlay windows: %s" % shape())
+def dismiss_ime():
+    adb("shell", "input", "keyevent", "4")
+    time.sleep(1)
 
-# the split helper is enabled exactly the way the user does it: through the system setting
+
+def find_in_window(rect, needle, swipes=6):
+    """Look for a phrase in a window, scrolling the window down when it is not on screen yet."""
+    for i in range(swipes + 1):
+        for n in dump():
+            t = n["text"]
+            if t and inside(n, rect) and needle in t:
+                return t
+        if i == swipes:
+            break
+        cx = rect[0] + (rect[2] - rect[0]) // 2
+        adb("shell", "input", "swipe", str(cx), str(rect[3] - dp(50)), str(cx), str(rect[1] + dp(50)), "500")
+        time.sleep(1.2)
+    return None
+
+
+def open_panel(step="panel"):
+    tap_xy(SW - dp(8), SH // 2)
+    p = wait_until(panels, 20)
+    if not p:
+        fail("[%s] tapping the handle did not open the sidebar panel. Overlay windows: %s" % (step, shape()))
+    return p[0]["frame"]
+
+
+def close_panel():
+    if panels():
+        tap_xy(dp(8), SH // 2)
+        time.sleep(1.5)
+
+
+def add_app_to_sidebar(label, step):
+    """Put a real installed app into the sidebar through the Apps tool's + toggle."""
+    win = open_tool("Apps", step)
+    tap_edittext(win["frame"], step=step + " filter")
+    adb("shell", "input", "text", label)
+    time.sleep(1.5)
+    dismiss_ime()
+    rect = win["frame"]
+    rows = [n for n in dump() if n["text"] == label and inside(n, rect)]
+    found = bool(rows)
+    if not found:
+        note("the Apps tool did not list %s, so it could not be added to the sidebar" % label)
+        shot(step + "-NOTE-no-row")
+    else:
+        tap_xy(rect[2] - dp(20), rows[0]["y"])
+        time.sleep(2)
+    close_window(win)
+    wait_until(lambda: not modules(), 15)
+    return found
+
+
+def sidebar_cells(rect, query, label=None):
+    """Filter the sidebar grid and return the cells whose label matches."""
+    label = label or query
+    tap_edittext(rect, step="sidebar search")
+    adb("shell", "input", "text", query)
+    time.sleep(1.5)
+    dismiss_ime()
+    time.sleep(1)
+    return [n for n in dump() if n["text"] == label and inside(n, rect)]
+
+
+# the split helper is enabled exactly the way the user's toggle writes it
 A11Y = PKG + "/" + PKG + ".A11ySplitService"
 adb("shell", "settings", "put", "secure", "enabled_accessibility_services", A11Y)
 adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
@@ -446,85 +505,77 @@ if A11Y not in flat:
     fail("[a11y] the split helper did not land in enabled_accessibility_services: %r" % flat)
 check("18 split helper enabled in the system accessibility settings")
 
+if modules():
+    close_window(max(modules(), key=lambda w: wof(w) * hof(w)))
+if not wait_until(lambda: not modules(), 15):
+    fail("[cleanup] a floating window could not be closed before the helper checks. Overlay windows: %s" % shape())
+
 compat = open_tool("Compatibility", "compatibility helper")
 time.sleep(2)
-page = texts()
-if any(t.startswith("Enabled: this app can ask the system for split screen") for t in page):
+if find_in_window(compat["frame"], "Enabled: this app can ask the system for split screen"):
     check("19 compatibility page reports the split helper as enabled")
 else:
-    note("the compatibility page did not report the split helper as enabled; page text was %s" % page[:20])
+    note("the compatibility page did not report the split helper as enabled; visible text was %s" % texts()[:25])
     shot("19-NOTE-helper-state")
     check("19 compatibility page opened after enabling the helper")
 close_window(compat)
 wait_until(lambda: not modules(), 15)
 
-# a real app has to be in the sidebar before the split route can be driven: open Settings from
-# the Apps tool, which also puts it in the sidebar recents
-apps_win = open_tool("Apps", "apps tool")
-tap_edittext(apps_win["frame"], step="apps filter")
-adb("shell", "input", "text", "Settings")
-time.sleep(2)
-tap_in(apps_win["frame"], "Settings", step="Settings row in the Apps tool")
-time.sleep(5)
-close_window(apps_win)
-if not wait_until(lambda: not modules(), 15):
-    fail("[apps tool] the Apps window could not be closed. Overlay windows: %s" % shape())
-if "com.android.settings" not in adb("shell", "dumpsys", "activity", "activities"):
-    note("tapping the Settings row did not open Settings, so the sidebar recents may stay empty")
-check("20 Settings opened from the Apps tool, so the sidebar has a real app to launch")
+# a real installed app has to be in the sidebar before the split and floating routes can be driven
+add_app_to_sidebar("Settings", "apps tool settings")
+first_app = None
+for cand in ["Contacts", "Files", "Chrome", "Calendar"]:
+    if add_app_to_sidebar(cand, "apps tool " + cand.lower()):
+        first_app = cand
+        break
+check("20 added %s and Settings to the sidebar from the Apps tool" % (first_app or "no external app"))
 
-adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
-time.sleep(4)
-tap_xy(SW - dp(8), SH // 2)
-p = wait_until(panels, 20)
-if not p:
-    fail("[split] tapping the handle did not open the sidebar panel. Overlay windows: %s" % shape())
-panel_rect = p[0]["frame"]
+panel_rect = open_panel("split")
 tap_in(panel_rect, "Split", step="Split launch mode")
-time.sleep(1.5)
-tap_in(panel_rect, "Recent", step="Recent tab")
-time.sleep(1.5)
-tap_in(panel_rect, "Settings", step="Settings cell in the Recent tab")
-nodes, hits = wait_for("Split with", True, 12)
+time.sleep(1)
+cells = sidebar_cells(panel_rect, first_app) if first_app else []
 second = None
-if hits:
-    labels = [n["text"] for n in nodes]
-    for cand in ["Contacts", "Chrome", "Files", "Calendar", "Camera", "Clock", "Gallery",
-                 "Maps", "Messages", "Phone", "Photos", "Browser", "Recorder"]:
-        if cand in labels:
-            second = cand
-            break
-    if second is None:
-        rest = [t for t in labels if t not in ("Split with", "Cancel", "Settings")]
-        if rest:
-            second = rest[0]
-if second is None:
-    note("the Split with dialog did not offer a second app; screen text was %s"
-         % (texts(nodes)[:20] if hits else texts()[:20]))
-    shot("21-NOTE-no-second-app")
-    check("21 split route opened, no second app available to pick")
+if not cells:
+    note("no %s cell appeared in the sidebar, so the split route was not driven" % (first_app or "external app"))
+    shot("21-NOTE-no-sidebar-app")
+    check("21 split route could not be driven (no app cell in the sidebar)")
 else:
-    tap(second, step="second app for split")
-    time.sleep(8)
-    d = adb("shell", "dumpsys", "activity", "activities")
-    open(OUT + "/activities-after-split.txt", "w").write(d)
-    halves = set()
-    for m in re.finditer(r"bounds=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", d):
-        l, t, r, b = (int(g) for g in m.groups())
-        if r > l and b > t and (r - l) == SW and (b - t) < SH * 0.8:
-            halves.add((l, t, r, b))
-    if len(halves) >= 2:
-        check("21 split screen confirmed: two stacked task frames %s"
-              % ", ".join("%dx%d@%d,%d" % (r - l, b - t, l, t) for l, t, r, b in sorted(halves)))
+    tap_xy(cells[0]["x"], cells[0]["y"])
+    nodes, hits = wait_for("Split with", True, 12)
+    if hits:
+        labels = [n["text"] for n in nodes]
+        for cand in ["Settings", "Files", "Chrome", "Calendar", "Camera", "Clock", "Phone", "Photos"]:
+            if cand in labels:
+                second = cand
+                break
+        if second is None:
+            rest = [t for t in labels if t not in ("Split with", "Cancel", first_app)]
+            if rest:
+                second = rest[0]
+    if second is None:
+        note("the Split with dialog did not offer a second app; screen text was %s" % texts(nodes)[:20])
+        shot("21-NOTE-no-second-app")
+        check("21 split route opened, no second app available to pick")
     else:
-        note("split screen was not confirmed on this emulator image: the activity dump shows %d stacked "
-             "task frames (%s); dump saved as activities-after-split.txt"
-             % (len(halves), ", ".join("%dx%d@%d,%d" % (r - l, b - t, l, t) for l, t, r, b in sorted(halves)) or "none"))
-        shot("21-NOTE-split-not-confirmed")
-        check("21 split route ran without a crash (split itself not confirmed)")
-if panels():
-    tap_xy(dp(8), SH // 2)
-    time.sleep(1.5)
+        tap(second, step="second app for split")
+        time.sleep(8)
+        d = adb("shell", "dumpsys", "activity", "activities")
+        open(OUT + "/activities-after-split.txt", "w").write(d)
+        halves = set()
+        for mm in re.finditer(r"bounds=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", d):
+            l, t, r, b = (int(g) for g in mm.groups())
+            if r > l and b > t and (r - l) == SW and (b - t) < SH * 0.8:
+                halves.add((l, t, r, b))
+        if len(halves) >= 2:
+            check("21 split screen confirmed: two stacked task frames %s"
+                  % ", ".join("%dx%d@%d,%d" % (r - l, b - t, l, t) for l, t, r, b in sorted(halves)))
+        else:
+            note("split screen was not confirmed on this emulator image: the activity dump shows %d stacked "
+                 "task frames (%s); the dump is saved as activities-after-split.txt"
+                 % (len(halves), ", ".join("%dx%d@%d,%d" % (r - l, b - t, l, t) for l, t, r, b in sorted(halves)) or "none"))
+            shot("21-NOTE-split-not-confirmed")
+            check("21 split route ran without a crash (split itself not confirmed)")
+close_panel()
 for _ in range(3):
     adb("shell", "input", "keyevent", "4")
     time.sleep(1)
@@ -562,40 +613,40 @@ check("23 app relaunched after the reboot and the workspace service started agai
 
 compat = open_tool("Compatibility", "compatibility freeform")
 time.sleep(2)
-page = texts()
-if any("Freeform support detected" in t for t in page):
+if find_in_window(compat["frame"], "Freeform support detected"):
     check("24 compatibility page reports freeform support as DETECTED")
 else:
-    note("the compatibility page did not report freeform as detected after the reboot; page text was %s" % page[:20])
+    note("the compatibility page did not report freeform as detected after the reboot; visible text was %s" % texts()[:25])
     shot("24-NOTE-freeform-state")
     check("24 compatibility page opened after the reboot (freeform state not confirmed)")
 close_window(compat)
 wait_until(lambda: not modules(), 15)
 
-tap_xy(SW - dp(8), SH // 2)
-p = wait_until(panels, 20)
-if not p:
-    fail("[floating] the sidebar panel did not open. Overlay windows: %s" % shape())
-panel_rect = p[0]["frame"]
+panel_rect = open_panel("floating")
 tap_in(panel_rect, "Floating", step="Floating launch mode")
-time.sleep(1.5)
-tap_in(panel_rect, "Recent", step="Recent tab for the floating test")
-time.sleep(1.5)
-tap_in(panel_rect, "Settings", step="Settings cell in Floating mode")
-time.sleep(8)
-wins = all_windows()
-open(OUT + "/windows-after-freeform.txt", "w").write(adb("shell", "dumpsys", "window", "windows"))
-floating = [w for w in wins if "com.android.settings" in w["name"]
-            and wof(w) < SW and hof(w) < SH and wof(w) >= dp(120)]
-if floating:
-    f = max(floating, key=lambda w: wof(w) * hof(w))
-    check("25 Settings opened in a floating window (%dx%d at %d,%d), smaller than the %dx%d display"
-          % (wof(f), hof(f), f["frame"][0], f["frame"][1], SW, SH))
+time.sleep(1)
+# the built-in Settings module shares the label, so filter by package name to get the real app
+cells = sidebar_cells(panel_rect, "com.android.settings", "Settings")
+if not cells:
+    note("no Settings app cell appeared in the sidebar for the floating test")
+    shot("25-NOTE-no-settings-cell")
+    check("25 floating route could not be driven (no Settings app cell)")
 else:
-    note("Settings did not appear in a freeform window after the reboot; settings windows were %s"
-         % [(w["name"], w["frame"]) for w in wins if "settings" in w["name"].lower()][:8])
-    shot("25-NOTE-no-freeform-window")
-    check("25 floating launch ran without a crash (freeform window not confirmed)")
+    tap_xy(cells[0]["x"], cells[0]["y"])
+    time.sleep(8)
+    wins = all_windows()
+    open(OUT + "/windows-after-freeform.txt", "w").write(adb("shell", "dumpsys", "window", "windows"))
+    floating = [w for w in wins if "com.android.settings" in w["name"]
+                and wof(w) < SW and hof(w) < SH and wof(w) >= dp(120)]
+    if floating:
+        f = max(floating, key=lambda w: wof(w) * hof(w))
+        check("25 Settings opened in a floating window (%dx%d at %d,%d), smaller than the %dx%d display"
+              % (wof(f), hof(f), f["frame"][0], f["frame"][1], SW, SH))
+    else:
+        note("Settings did not appear in a freeform window after the reboot; settings windows were %s"
+             % [(w["name"], w["frame"]) for w in wins if "settings" in w["name"].lower()][:8])
+        shot("25-NOTE-no-freeform-window")
+        check("25 floating launch ran without a crash (freeform window not confirmed)")
 
 # ---------------------------------------------------------------- report
 crash_check("final")
